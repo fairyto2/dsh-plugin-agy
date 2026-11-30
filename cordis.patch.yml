@@ -1,0 +1,10 @@
+- insert:
+    - id: agy-integration
+      name: dsh-plugin-agy
+    - id: preset-agy
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: agy
+        name: Antigravity CLI
+        description: 使用当前工作目录和本机 Antigravity CLI 执行会话。
+        plugins: []

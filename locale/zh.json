@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity CLI",
+    "description": "使用本机 AGY 执行 DSH 会话，在页面中查看工具调用、文件差异和权限请求。"
+  }
+}
