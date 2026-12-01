@@ -293,6 +293,87 @@ test('会话运行期间在输入框按 Escape 取消当前请求', async t => {
   await composer.waitFor()
 })
 
+test('侧栏在其他会话打开时显示待审批和待回答，刷新后保留并按请求逐项清除', async t => {
+  const active = await selectAgy(await openWorkspace(t))
+  const { page, workspaceId } = active
+  await send(active, 'echo foreground')
+  assert.equal(await finish(active), 'foreground')
+  const row = id => page.locator('[role="treeitem"][data-row-key="session:' + id + '"]')
+  async function startBackground(text) {
+    return page.evaluate(async ({ workspaceId, text }) => {
+      async function rpc(method, request) {
+        const response = await fetch('/api/' + method, { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'client-request', method, rpcId: crypto.randomUUID(), payload: { args: { request } } }) })
+        const { result } = await response.json()
+        if (!result.ok) throw Error(method + ' ' + JSON.stringify(result.error))
+        return result.value
+      }
+      const { sessionId } = await rpc('session/create', { workspaceId, agentPreset: 'agy' })
+      await rpc('session/prompt', { sessionId, requestId: crypto.randomUUID(), mode: 'queue', content: [{ type: 'text', text }] })
+      return sessionId
+    }, { workspaceId, text })
+  }
+  async function expectWaiting(id, compact, accessible) {
+    const entry = row(id)
+    await entry.waitFor()
+    await entry.locator('[data-state=warning]').waitFor()
+    await entry.getByText(compact, { exact: true }).waitFor()
+    await entry.getByText(accessible, { exact: true }).waitFor({ state: 'attached' })
+  }
+  async function expectCleared(id) {
+    await row(id).waitFor()
+    await row(id).locator('[data-state=warning]').waitFor({ state: 'detached' })
+    assert.equal(await row(id).getByText(/^Waiting for (approval|answer)$/).count(), 0)
+  }
+  const approvalId = await startBackground('shell pwd')
+  const questionId = await startBackground('overlapping-requests')
+  assert.equal(new Set([active.sessionId, approvalId, questionId]).size, 3)
+  async function expectBackgroundBadges() {
+    assert.equal(await row(active.sessionId).getAttribute('aria-selected'), 'true')
+    await expectWaiting(approvalId, 'Approval', 'Waiting for approval')
+    await expectWaiting(questionId, 'Answer', 'Waiting for answer')
+    assert.equal(await row(approvalId).getAttribute('aria-selected'), 'false')
+    assert.equal(await row(questionId).getAttribute('aria-selected'), 'false')
+    assert.equal(await page.locator('.agy-approval-root,[data-question-key]').count(), 0)
+  }
+  await expectBackgroundBadges()
+  await page.reload()
+  await row(active.sessionId).waitFor()
+  await expectBackgroundBadges()
+  const pending = (await stateOf({ page, sessionId: questionId })).pending
+  assert.deepEqual(pending.map(item => item.kind), ['permission', 'elicitation'])
+
+  await row(questionId).click()
+  const question = page.locator('[data-question-key]')
+  await question.getByRole('radio', { name: 'green', exact: true }).click()
+  await question.getByRole('button', { name: 'Submit', exact: true }).click()
+  await question.waitFor({ state: 'detached' })
+  const approval = page.locator('.agy-approval-root')
+  await approval.waitFor()
+  await expectWaiting(questionId, 'Approval', 'Waiting for approval')
+  await row(approvalId).click()
+  await approval.getByText('pwd', { exact: true }).first().waitFor()
+  await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await approval.waitFor({ state: 'detached' })
+  assert.equal(await finish({ page, sessionId: approvalId }), 'Exit code 0')
+  await expectCleared(approvalId)
+  await expectWaiting(questionId, 'Approval', 'Waiting for approval')
+
+  const other = await openWorkspace(t)
+  const group = other.page.locator('[data-row-key="workspace:' + workspaceId + '"]')
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+  await other.page.locator('[data-row-key="session:' + questionId + '"]').click()
+  const otherApproval = other.page.locator('.agy-approval-root')
+  await otherApproval.getByRole('button', { name: 'Reject once', exact: true }).click()
+  await otherApproval.waitFor({ state: 'detached' })
+  assert.deepEqual(JSON.parse(await finish({ page, sessionId: questionId })), {
+    approval: { outcome: 'selected', optionId: 'reject' }, answer: 'form: green',
+  })
+  assert.equal(await row(approvalId).getAttribute('aria-selected'), 'true')
+  await expectCleared(questionId)
+  await expectCleared(approvalId)
+})
+
 async function answerFileApproval(session, file, responseKind) {
   const { page, workspace, composer } = session
   const approval = page.locator('.agy-approval-root')

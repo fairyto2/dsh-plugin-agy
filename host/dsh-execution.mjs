@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream'
 import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { AgyBridge } from './agy.mjs'
-import { ConversationState } from './dsh-state.mjs'
+import { ConversationState, RevisionSignal } from './dsh-state.mjs'
 import { promptBlocks } from './input.mjs'
 
 const retryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'agy')
@@ -13,10 +13,19 @@ export class AgyExecution extends LlmAdapter {
     this.table = table
     this.command = command
     this.sessions = new Map()
+    this.pendingChanges = new RevisionSignal()
     this.messages = new WeakMap()
   }
 
   providerRetryPolicy() { return retryPolicy }
+
+  pendingSnapshot() {
+    const pending = []
+    for (const [sessionId, { state }] of this.sessions) {
+      for (const { id, kind } of state.pending.values()) pending.push({ sessionId, id, kind })
+    }
+    return { revision: this.pendingChanges.revision, pending }
+  }
 
   async resolveModel(provider, model) {
     return { provider, id: model, name: 'AGY CLI', inputModalities: ['text', 'image'] }
@@ -71,12 +80,15 @@ export class AgyExecution extends LlmAdapter {
         }
       },
       onRequest: request => {
+        if (entry.bridge !== bridge || this.sessions.get(agent.id) !== entry) throw new Error('DSH 会话已关闭')
         state.pending.set(request.id, request)
         state.changed()
+        this.pendingChanges.changed()
       },
       onRequestEnd: id => {
         state.pending.delete(id)
         state.changed()
+        if (this.sessions.get(agent.id) === entry) this.pendingChanges.changed()
       },
       onExit: error => {
         if (entry.bridge !== bridge) return
@@ -244,7 +256,8 @@ export class AgyExecution extends LlmAdapter {
     const entry = this.sessions.get(agent.id)
     if (!entry || entry.agent !== agent) return
     this.sessions.delete(agent.id)
-    entry.state.changed()
+    if (entry.state.pending.size) this.pendingChanges.changed()
+    entry.state.close()
     await entry.bridge?.close()
     if (entry.opening) await Promise.allSettled([entry.opening])
     await entry.state.flush()

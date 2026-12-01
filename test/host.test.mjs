@@ -10,7 +10,7 @@ import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { parse } from 'yaml'
 import { AgyBridge } from '../host/agy.mjs'
 import { configureSystemProxy } from '../host/agy-proxy.mjs'
-import { ConversationState, domainSpec } from '../host/dsh-state.mjs'
+import { ConversationState, RevisionSignal, domainSpec } from '../host/dsh-state.mjs'
 
 test('安装清单中的预设、客户端和翻译资源可以从本包读取', async () => {
   const manifestPath = import.meta.resolve('dsh-plugin-agy/package.json')
@@ -96,6 +96,29 @@ test('工具增量按轮次合并，配置、用量和已转发消息随会话�
   restored.store({ cwd: directory })
   await assert.rejects(restored.flush(), { code: 'closed' })
   assert.equal(restored.snapshot().error, restored.storageError.message)
+})
+
+test('长轮询在客户端中止、服务关闭或请求超时后释放监听器', { timeout: 30000 }, async () => {
+  const signal = new RevisionSignal()
+  const connection = new AbortController()
+  const interrupted = signal.wait(signal.revision, connection.signal)
+  assert.equal(signal.waiters.size, 1)
+  connection.abort()
+  await interrupted
+  assert.equal(signal.waiters.size, 0)
+
+  const connected = new AbortController().signal
+  const before = signal.revision
+  await signal.wait(before, connected)
+  assert.equal(signal.revision, before)
+  assert.equal(signal.waiters.size, 0)
+
+  const closing = signal.wait(before, connected)
+  assert.equal(signal.waiters.size, 1)
+  signal.close()
+  await closing
+  await signal.wait(signal.revision, connected)
+  assert.equal(signal.waiters.size, 0)
 })
 
 test('代理配置保留调用方传入的环境与例外地址', async () => {

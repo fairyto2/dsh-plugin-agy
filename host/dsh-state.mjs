@@ -23,22 +23,47 @@ function emptyRecord() {
   return { sessionId: null, cwd: null, capabilities: {}, configOptions: [], modes: null, commands: [], forwarded: [], history: [] }
 }
 
-export class ConversationState {
-  constructor(id, table) {
-    this.id = id
-    this.table = table
-    this.record = table.get(id) ?? emptyRecord()
-    this.pending = new Map()
-    this.revision = 0
-    this.error = null
-    this.waiters = new Set()
-    this.saving = null
-    this.storageError = null
-  }
+export class RevisionSignal {
+  revision = 0
+  waiters = new Set()
+  closed = false
 
   changed() {
     this.revision++
     for (const finish of this.waiters) finish()
+  }
+
+  close() {
+    this.closed = true
+    this.changed()
+  }
+
+  async wait(since, signal) {
+    if (since !== this.revision || signal.aborted || this.closed) return
+    await new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer)
+        this.waiters.delete(finish)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, 20000)
+      this.waiters.add(finish)
+      signal.addEventListener('abort', finish, { once: true })
+    })
+  }
+}
+
+export class ConversationState extends RevisionSignal {
+  constructor(id, table) {
+    super()
+    this.id = id
+    this.table = table
+    this.record = table.get(id) ?? emptyRecord()
+    this.pending = new Map()
+    this.error = null
+    this.saving = null
+    this.storageError = null
   }
 
   store(fields) {
@@ -109,20 +134,5 @@ export class ConversationState {
 
   snapshot() {
     return { ...this.record, revision: this.revision, pending: [...this.pending.values()], error: this.error }
-  }
-
-  async wait(since, signal) {
-    if (since !== this.revision || signal.aborted) return
-    await new Promise(resolve => {
-      const finish = () => {
-        clearTimeout(timer)
-        this.waiters.delete(finish)
-        signal.removeEventListener('abort', finish)
-        resolve()
-      }
-      const timer = setTimeout(finish, 20000)
-      this.waiters.add(finish)
-      signal.addEventListener('abort', finish, { once: true })
-    })
   }
 }

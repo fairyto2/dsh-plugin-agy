@@ -32,6 +32,7 @@ export async function apply(ctx, config = {}) {
       await Promise.all([...execution.sessions.values()].map(entry => execution.disposeAgent(entry.agent)))
       await Promise.all([...closing])
     } finally {
+      execution.pendingChanges.close()
       await domain.close()
     }
   })
@@ -72,6 +73,15 @@ export async function apply(ctx, config = {}) {
     const entry = await session(params.get('sessionId'))
     if (params.has('since')) await entry.state.wait(Number(params.get('since')), request.signal)
     return entry.state.snapshot()
+  })
+  route(ctx, '/api/agy/pending', 'GET', async request => {
+    const since = new URL(request.url).searchParams.get('since')
+    if (since !== null) {
+      const revision = Number(since)
+      if (!/^\d+$/.test(since) || !Number.isSafeInteger(revision)) throw new TypeError('待办版本必须是非负整数')
+      await execution.pendingChanges.wait(revision, request.signal)
+    }
+    return execution.pendingSnapshot()
   })
   route(ctx, '/api/agy/control', 'POST', async request => {
     const { sessionId, action } = await request.json()

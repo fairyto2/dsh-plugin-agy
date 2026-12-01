@@ -91,32 +91,80 @@ window.__ModuleLoader__.load({
         const message = response.headers.get('content-type')?.includes('json')
           ? (await response.json()).error
           : response.statusText
-        throw new Error(message || String(response.status))
+        throw Object.assign(new Error(message || String(response.status)), { status: response.status })
       }
       return response.json()
     }
 
+    function watchPendingInteractions(ctx) {
+      const publish = ctx.uiSession.registerPendingInteraction(item => item.kind === 'question' ? 1 : 0)
+      const published = new Map()
+      let controller
+      let retryTimer
+
+      function reconcile(pending) {
+        // 同类请求依次处理，审批和提问之间的显示优先级由 DSH 决定。
+        const next = new Map()
+        for (const item of pending) {
+          const slot = item.sessionId + ':' + item.kind
+          if (!next.has(slot)) next.set(slot, item)
+        }
+        for (const [slot, entry] of published) {
+          if (next.get(slot)?.id === entry.id) continue
+          entry.remove()
+          published.delete(slot)
+        }
+        for (const [slot, { sessionId, id, kind }] of next) {
+          if (published.has(slot)) continue
+          const remove = publish({
+            sessionId, requestId: id, source: NS, key: 'agy-' + kind + ':' + sessionId + ':' + id,
+            kind: kind === 'permission' ? 'approval' : 'question',
+          }, async () => {})
+          published.set(slot, { id, remove })
+        }
+      }
+
+      async function refresh() {
+        clearTimeout(retryTimer)
+        controller?.abort()
+        const current = new AbortController()
+        controller = current
+        let revision
+        while (!current.signal.aborted) {
+          let snapshot
+          try {
+            const path = revision === undefined ? 'pending' : 'pending?since=' + revision
+            snapshot = await request(path, { signal: current.signal })
+          } catch (error) {
+            if (current.signal.aborted) return
+            if (error.status === 401 || error.status === 403) reconcile([])
+            else retryTimer = setTimeout(refresh, 2000)
+            return
+          }
+          if (current.signal.aborted) return
+          reconcile(snapshot.pending)
+          revision = snapshot.revision
+        }
+      }
+      ctx.on('connection/reset', () => { void refresh() })
+      refresh()
+      return () => {
+        controller.abort()
+        clearTimeout(retryTimer)
+        reconcile([])
+      }
+    }
+
     // 一个 DSH 会话的多个轮次共用长轮询，最后一个视图卸载时终止请求。
-    function sessionFeed(id, publishInteraction) {
+    function sessionFeed(id) {
       const listeners = new Set()
       let snapshot = { data: null, error: null, expanded: false, ready: false, connecting: false }
       let opening
       let controller
       let generation = 0
-      let requestId
-      let removeInteraction
       const query = '?' + new URLSearchParams({ sessionId: id })
       function publish(value) {
         snapshot = { ...snapshot, ...value }
-        const pending = snapshot.data?.pending[0]
-        if (pending?.id !== requestId) {
-          removeInteraction?.()
-          requestId = pending?.id
-          removeInteraction = pending && publishInteraction({
-            sessionId: id, key: 'agy-' + pending.kind + ':' + id + ':' + pending.id,
-            kind: pending.kind === 'permission' ? 'approval' : 'question', source: NS, requestId,
-          }, async () => {})
-        }
         for (const notify of listeners) notify()
       }
       async function refresh() {
@@ -191,7 +239,6 @@ window.__ModuleLoader__.load({
         dispose() {
           generation++
           controller?.abort()
-          removeInteraction?.()
         },
         control(action) {
           return request('control', {
@@ -901,13 +948,13 @@ window.__ModuleLoader__.load({
           clear(state, requestId) { if (state.draft?.requestId === requestId) state.draft = null },
         },
       })
-      const publishInteraction = ctx.uiSession.registerPendingInteraction(item => item.kind === 'question' ? 1 : 0)
+      ctx.effect(() => watchPendingInteractions(ctx), 'AGY pending interactions')
       const feeds = new WeakMap()
       const owned = new Set()
       function feedFor(binding) {
         let result = feeds.get(binding)
         if (!result) {
-          result = sessionFeed(binding.sessionId, publishInteraction)
+          result = sessionFeed(binding.sessionId)
           feeds.set(binding, result)
           owned.add(result)
           binding.ctx.on('dispose', () => { owned.delete(result); result.dispose() })

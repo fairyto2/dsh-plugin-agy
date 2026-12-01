@@ -51,7 +51,7 @@ export async function openWorkspace(t) {
   await picker.waitFor()
   const region = page.locator('[data-conversation-session]').filter({ has: picker })
   await region.locator('[contenteditable=true]:visible').waitFor()
-  return { page, workspace, composer: page.locator('[contenteditable=true]:visible').last() }
+  return { page, workspace, workspaceId, composer: page.locator('[contenteditable=true]:visible').last() }
 }
 
 export async function selectAgy(context) {

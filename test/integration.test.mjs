@@ -180,3 +180,33 @@ test('状态和控制接口返回缺少会话、未知操作和无效请求的�
   assert.match((await s.control({ type: 'unknown' }, 400)).error, /未知 AGY 操作/)
   assert.match((await s.control({ type: 'respond', id: randomUUID(), result: { action: 'cancel' } }, 409)).error, /请求已结束/)
 })
+
+test('全局待办随后台审批、提问、应答和取消更新', async () => {
+  const approval = await session()
+  const question = await session()
+  const baseline = await request('agy/pending')
+  assert.deepEqual(baseline.pending, [])
+  assert.ok(Number.isSafeInteger(baseline.revision))
+  const following = revision => request('agy/pending?since=' + revision)
+  const [first] = await Promise.all([following(baseline.revision), approval.prompt('edit')])
+  const [permission] = (await approval.state()).pending
+  const firstItem = { sessionId: approval.id, id: permission.id, kind: 'permission' }
+  assert.deepEqual(first.pending, [firstItem])
+  assert.ok(first.revision > baseline.revision)
+  const [second] = await Promise.all([following(first.revision), question.prompt('form')])
+  const [elicitation] = (await question.state()).pending
+  const secondItem = { sessionId: question.id, id: elicitation.id, kind: 'elicitation' }
+  assert.deepEqual(second.pending, [firstItem, secondItem])
+  assert.deepEqual(await request('agy/pending'), second)
+
+  const [answered] = await Promise.all([following(second.revision), approval.control({
+    type: 'respond', id: permission.id, result: { outcome: { outcome: 'cancelled' } },
+  })])
+  assert.deepEqual(answered.pending, [secondItem])
+  const [cancelled] = await Promise.all([following(answered.revision), rpc('session/cancel', { sessionId: question.id })])
+  assert.deepEqual(cancelled.pending, [])
+  assert.ok(cancelled.revision > answered.revision)
+  assert.deepEqual(await following(first.revision), cancelled)
+  assert.match((await request('agy/pending?since=invalid', { status: 400 })).error, /版本/)
+  await Promise.all([approval.finish(), question.finish(1, 'aborted')])
+})

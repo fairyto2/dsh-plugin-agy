@@ -224,6 +224,12 @@ async function runPrompt({ params, client }) {
     reply = await shell(client, text === 'shell' ? 'pwd' : text.slice('shell '.length))
   } else if (text === 'form') {
     reply = await askForm(client)
+  } else if (text === 'overlapping-requests') {
+    // 先发起审批，再发起问题；两项请求分别等待同一会话中的应答。
+    const permission = client.request('session/request_permission', { sessionId: session.id, options: permissions,
+      toolCall: { toolCallId: randomUUID(), kind: 'execute', title: 'Review report', rawInput: { CommandLine: 'wc -l report.txt' } } })
+    const [approval, answer] = await Promise.all([permission, askForm(client)])
+    reply = JSON.stringify({ approval: approval.outcome, answer })
   } else if (text === 'typed-form') {
     reply = await askTypedForm(client)
   } else if (text === 'report-questions') {
