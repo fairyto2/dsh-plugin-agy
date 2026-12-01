@@ -3,7 +3,7 @@ import { domainSpec } from './host/dsh-state.mjs'
 import { imageAdmissions, submitImages } from './host/dsh-images.mjs'
 
 export const name = 'agy-cli'
-export const inject = ['agents', 'llm', 'attachments', 'fileUploads', 'sessionProjections', 'sessionController', 'workingDirectory', 'connection', 'storageDomain']
+export const inject = ['agents', 'llm', 'attachments', 'fileUploads', 'sessionProjections', 'sessionController', 'sessionQuery', 'sessions', 'loader', 'workingDirectory', 'connection', 'storageDomain']
 const agyRoute = { provider: 'agy-cli', model: 'agy' }
 
 function json(body, status = 200) {
@@ -24,8 +24,9 @@ function route(ctx, path, method, handle) {
 }
 
 export async function apply(ctx, config = {}) {
+  const { appendPluginRecord } = await ctx.loader.import('@deepseek-ai/dsh-session')
   const domain = await ctx.storageDomain.open(domainSpec)
-  const execution = new AgyExecution(ctx, domain.table('conversations'), config.command ?? 'agy')
+  const execution = new AgyExecution(ctx, domain.table('conversations'), config.command ?? 'agy', appendPluginRecord)
   const closing = new Set()
   ctx.effect(() => async () => {
     try {
@@ -42,10 +43,10 @@ export async function apply(ctx, config = {}) {
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'running' && agent.model && execution.isAgy(agent)) agent.model.select(agyRoute)
   }, { prepend: true })
-  ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, turn, step }, next) => {
     const decision = await next()
     return decision.kind === 'enter' && execution.isAgy(agent)
-      ? execution.admit(agent, turn, decision)
+      ? execution.admit(agent, turn, step, decision)
       : decision
   }, { prepend: true })
   ctx.on('agent/request', ({ agent }, next) => !agent.model && execution.isAgy(agent)

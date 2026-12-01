@@ -536,3 +536,79 @@ for (const [command, exitCode] of [['pwd', 0], ['exit 7', 7]]) {
     assert.ok(exitCode ? output.includes('7') : output.includes(workspace))
   })
 }
+
+test('原生轨迹在第二轮展示任务步骤和命令的运行状态、输出与退出码，刷新后保留', async t => {
+  const session = await selectAgy(await openWorkspace(t))
+  const { page, workspace } = session
+  await send(session, 'echo First turn marker')
+  assert.equal(await finish(session), 'First turn marker')
+  await send(session, 'trace-commands')
+  const approval = page.locator('.agy-approval-root')
+  await approval.waitFor()
+  const trajectory = page.getByRole('tab', { name: 'Trajectory', exact: true })
+  const viewTabs = page.getByRole('tablist').filter({ has: trajectory })
+  const conversationName = await viewTabs.getByRole('tab', { selected: true }).innerText()
+  const table = page.locator('[data-trajectory-scroll]')
+  const tools = table.locator('tr[data-kind=tool]')
+  const plan = table.locator('tr[data-kind=context]').filter({ hasText: /Inspect the working directory/ })
+  const liveOutput = table.locator('tr[data-kind=context]').filter({ hasText: /Output · run_command/ })
+  const details = page.getByRole('complementary', { name: 'Event details' })
+  const panel = details.getByRole('tabpanel')
+  async function openTrajectory() {
+    await trajectory.click()
+    await table.locator('table[data-scroll-ready]').waitFor()
+    for (const name of ['Expand turns', 'Expand calls']) {
+      const expand = page.getByRole('button', { name, exact: true })
+      if (await expand.isVisible() && await expand.isEnabled()) await expand.click()
+    }
+  }
+  async function inspect(row, tab, expected) {
+    await row.click()
+    await details.getByText(/^Turn 2 ·/).waitFor()
+    await details.getByRole('tab', { name: tab, exact: true }).click()
+    const content = await panel.innerText()
+    for (const value of expected) assert.match(content, value)
+  }
+  const pwd = tools.filter({ hasText: /\bpwd\b/ })
+  const failure = tools.filter({ hasText: /exit 7/ })
+  const firstApproval = await approval.getAttribute('data-approval-key')
+  async function approve() {
+    await viewTabs.getByRole('tab', { name: conversationName, exact: true }).click()
+    await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
+  }
+  await openTrajectory()
+  await pwd.and(table.locator('[data-running]')).waitFor()
+  await inspect(plan, 'Raw', [/Inspect the working directory/, /in.progress/i])
+  await inspect(pwd, 'Payload', [/\bpwd\b/])
+  await inspect(liveOutput, 'Raw', [/Inspecting directory/])
+  assert.doesNotMatch(await panel.innerText(), /Reading current directory/)
+  await approve()
+  await approval.and(page.locator('[data-approval-key]:not([data-approval-key="' + firstApproval + '"])')).waitFor()
+  await openTrajectory()
+  await pwd.and(table.locator('[data-running]')).waitFor()
+  await inspect(liveOutput, 'Raw', [/Inspecting directory/, /Reading current directory/])
+  assert.equal(await liveOutput.count(), 1)
+  await approve()
+  await page.getByText('Trajectory checks finished', { exact: true }).last().waitFor()
+
+  async function checkHistory() {
+    await openTrajectory()
+    const successful = pwd.and(table.locator('tr:not([data-running]):not([data-error])'))
+    await successful.waitFor()
+    await failure.and(table.locator('tr[data-error]')).waitFor()
+    assert.equal(await pwd.count(), 1)
+    assert.equal(await failure.count(), 1)
+    assert.equal(await liveOutput.count(), 0)
+    await inspect(successful, 'Result', [/\b0\b/])
+    assert.ok((await panel.innerText()).includes(workspace))
+    await inspect(failure, 'Payload', [/exit 7/])
+    await inspect(failure, 'Result', [/Report check failed/, /\b7\b/])
+    await inspect(plan, 'Raw', [/Inspect the working directory/, /completed/i])
+    assert.equal(await plan.count(), 1)
+    const reply = table.locator('tr[data-kind=message]').filter({ hasText: 'Trajectory checks finished' })
+    await inspect(reply, 'Raw', [/Trajectory checks finished/])
+  }
+  await checkHistory()
+  await page.reload()
+  await checkHistory()
+})

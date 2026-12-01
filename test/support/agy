@@ -131,6 +131,32 @@ async function askForm(client) {
   return 'form: ' + (answer.action === 'accept' ? answer.content.choice : answer.action)
 }
 
+async function traceCommands(client) {
+  const plan = status => notify(client, { sessionUpdate: 'plan', entries: [
+    { content: 'Inspect the working directory', priority: 'high', status },
+  ] })
+  await plan('in_progress')
+  const pwd = { toolCallId: randomUUID(), name: 'run_command', kind: 'execute', title: 'Inspect working directory',
+    rawInput: { CommandLine: "echo 'Inspecting directory' && echo 'Reading current directory' && pwd", Cwd: process.cwd() } }
+  await notify(client, { sessionUpdate: 'tool_call', ...pwd, status: 'in_progress' })
+  const lines = ['Inspecting directory', 'Reading current directory']
+  for (let count = 1; count <= lines.length; count++) {
+    await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: pwd.toolCallId, status: 'in_progress',
+      rawOutput: { output: lines.slice(0, count).join('\n') } })
+    const { outcome } = await client.request('session/request_permission', { sessionId: session.id, options: permissions, toolCall: pwd })
+    assert.deepEqual(outcome, { outcome: 'selected', optionId: 'allow' })
+  }
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: pwd.toolCallId, status: 'completed',
+    rawOutput: { output: [...lines, process.cwd()].join('\n'), exit_code: 0 } })
+  const fail = { toolCallId: randomUUID(), name: 'run_command', kind: 'execute', title: 'Check exit status',
+    rawInput: { CommandLine: 'exit 7', Cwd: process.cwd() } }
+  await notify(client, { sessionUpdate: 'tool_call', ...fail, status: 'in_progress' })
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: fail.toolCallId, status: 'completed',
+    rawOutput: { output: 'Report check failed', exit_code: 7 } })
+  await plan('completed')
+  return 'Trajectory checks finished'
+}
+
 async function askQuestions(client, message, properties, required) {
   const answer = await client.request('elicitation/create', {
     sessionId: session.id, mode: 'form', message, requestedSchema: { type: 'object', properties, required },
@@ -237,6 +263,22 @@ async function runPrompt({ params, client }) {
   } else if (text === 'activity') {
     await showActivity(update => notify(client, update), clientCapabilities)
     reply = 'Index review finished'
+  } else if (text === 'trace-commands') {
+    reply = await traceCommands(client)
+  } else if (text === 'trace-deferred-start') {
+    assert.equal(session.deferredCallId, undefined)
+    session.deferredCallId = randomUUID()
+    await save()
+    await notify(client, { sessionUpdate: 'tool_call', toolCallId: session.deferredCallId, kind: 'execute', name: 'run_command',
+      title: 'Deferred command', status: 'in_progress', rawInput: { CommandLine: 'pwd' } })
+    reply = 'Deferred command started'
+  } else if (text === 'trace-deferred-end') {
+    assert.ok(session.deferredCallId)
+    await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: session.deferredCallId, status: 'completed',
+      rawOutput: { output: 'deferred output', exit_code: 0 } })
+    delete session.deferredCallId
+    await save()
+    reply = 'Deferred command finished'
   } else if (text === '/compact') {
     reply = 'Conversation compacted'
   } else {

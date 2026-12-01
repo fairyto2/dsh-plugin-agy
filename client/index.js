@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
         answer: '提交回答', decline: '拒绝回答', cancel: '取消',
         copy: '复制', copied: '已复制', wrap: '自动换行', unwrap: '关闭换行', code: '代码',
         expand: '展开其余行', collapse: '收起', footnotes: '脚注', detail: '详细信息',
-        pending: '待处理', in_progress: '执行中', completed: '已完成', failed: '失败',
+        pending: '待处理', in_progress: '执行中', completed: '已完成', failed: '失败', interrupted: '已中断',
         input: '输入参数', output: '执行输出', terminal: '终端', files: '文件位置',
         image: '图片', resource: '资源', field: '字段', unreadable: '此字段类型需要 AGY 客户端支持',
         required: '请选择所需数量的项目', quota: '上下文用量', tools: '展开或收起 AGY 工具详情',
@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
         answer: 'Submit', decline: 'Decline', cancel: 'Cancel',
         copy: 'Copy', copied: 'Copied', wrap: 'Wrap lines', unwrap: 'Disable wrapping', code: 'Code',
         expand: 'Show remaining lines', collapse: 'Collapse', footnotes: 'Footnotes', detail: 'Details',
-        pending: 'Pending', in_progress: 'In progress', completed: 'Completed', failed: 'Failed',
+        pending: 'Pending', in_progress: 'In progress', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted',
         input: 'Input', output: 'Output', terminal: 'Terminal', files: 'File locations',
         image: 'Image', resource: 'Resource', field: 'Field', unreadable: 'AGY client support is required for this field type',
         required: 'Select the required number of items', quota: 'Context usage', tools: 'Toggle AGY tool details',
@@ -393,6 +393,140 @@ window.__ModuleLoader__.load({
             !failed && counts && h('span', { className: 'agy-diff-count' },
               h('span', { className: 'agy-added' }, '+' + counts.added), ' ', h('span', { className: 'agy-removed' }, '-' + counts.removed))),
         }, open && expandable && h(ToolBody, { tool, t, conversationT, openFile })))
+    }
+
+    const activityEvent = 'plugin:agy/activity'
+
+    function trajectoryNode(context, data, anchor = context.start.event) {
+      return {
+        key: context.key, kind: context.kind, id: context.id, target: 'trajectory',
+        anchorSeq: anchor.data.anchorSeq ?? anchor.seq, location: context.start.location, data,
+      }
+    }
+
+    function activityTime(event) {
+      return event.data.historical ? null : event.time
+    }
+
+    function trajectoryCallId(event) {
+      return JSON.stringify([event.data.turn, event.data.update.toolCallId])
+    }
+
+    function callBlock(event) {
+      const { update } = event.data
+      return {
+        kind: 'tool-call', callId: trajectoryCallId(event),
+        name: update.name || update.title || update.kind || update.toolCallId,
+        argsRaw: update.rawInput === undefined ? '' : JSON.stringify(update.rawInput),
+      }
+    }
+
+    function outputBlocks(update) {
+      const stdout = update.rawOutput?.output
+      const content = (update.content ?? []).map(item => item.type === 'content' ? item.content : item)
+        .filter(block => !(typeof stdout === 'string' && block.type === 'text' && block.text === stdout))
+      if (update.rawOutput !== undefined) {
+        const text = typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput, null, 2)
+        if (!content.some(block => block.type === 'text' && block.text === text)) content.unshift({ type: 'text', text })
+      }
+      return content
+    }
+
+    function commandProgress(update) {
+      if (update.kind !== 'execute' || update.status !== 'in_progress') return ''
+      const stdout = typeof update.rawOutput === 'string' ? update.rawOutput : update.rawOutput?.output
+      const text = (update.content ?? []).filter(item => item.type === 'content' && item.content.type === 'text')
+        .map(item => item.content.text).filter(value => value && value !== stdout)
+      if (typeof stdout === 'string' && stdout) text.unshift(stdout)
+      return text.join('\n\n')
+    }
+
+    function activityContext(context, text) {
+      const event = context.start.event
+      return trajectoryNode(context, { kind: 'node', node: {
+        kind: 'context', seq: event.data.anchorSeq ?? event.seq, time: activityTime(event),
+        content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'agy' },
+        producer: { role: 'inject', label: 'AGY' }, form: 'snapshot',
+      } })
+    }
+
+    function interruptedTurn(context, turn) {
+      const end = context.start.location.turn?.end
+      if (end?.data.turn === turn && ['aborted', 'error', 'interrupted', 'forked'].includes(end.data.reason.kind)) return end
+    }
+
+    function registerTrajectory(ctx, t) {
+      const forTools = identify => ({
+        [activityEvent]: event => event.data.update.sessionUpdate === 'tool_call'
+          ? { id: identify(event), role: 'start' } : null,
+      })
+      ctx.uiConversation.events.register({
+        kind: 'agy-trajectory-tool', target: 'trajectory',
+        match: forTools(trajectoryCallId),
+        start: (_context, match) => match.event, update: (_context, match) => match.event,
+        buildViewNode(context) {
+          const event = context.state
+          const { turn, step, update } = event.data
+          const { callId, name, argsRaw } = callBlock(event)
+          const start = context.start.event
+          const final = update.status === 'failed' || update.status === 'completed'
+          const interrupted = !final && interruptedTurn(context, turn)
+          const failed = interrupted || update.status === 'failed' || (update.kind === 'execute' &&
+            Number.isInteger(update.rawOutput?.exit_code) && update.rawOutput.exit_code !== 0)
+          const root = { callId, name, subCalls: [] }
+          if (!final && !interrupted) {
+            const progress = commandProgress(update)
+            if (progress) return activityContext(context, t('output') + ' · ' + name + '\n\n' + progress)
+            return trajectoryNode(context, { kind: 'tool', root: {
+              ...root, phase: 'start', argsRaw, turn, step: step ?? 0, time: activityTime(start),
+            } })
+          }
+          const code = update.rawOutput?.exit_code
+          return trajectoryNode(context, { kind: 'tool', root: {
+            ...root, kind: 'tool-result', seq: event.data.anchorSeq ?? event.seq, time: interrupted?.time ?? activityTime(event),
+            call: { name, argsRaw }, callTime: activityTime(start), isError: Boolean(failed),
+            ...(interrupted ? { error: { name: t('interrupted'), code: interrupted.data.reason.kind } }
+              : failed && Number.isInteger(code) && { error: { name, code: String(code) } }),
+            content: outputBlocks(update),
+          } })
+        },
+      })
+      // 原生轨迹通过助手节点里的调用标识确定轮次。无编号组保留真实助手步骤的选择键和请求计数。
+      function collectCalls(previous, { event }) {
+        const blocks = previous?.blocks ?? new Map()
+        const { update, anchorSeq } = event.data
+        return {
+          blocks: update.sessionUpdate === 'plan' ? blocks : new Map(blocks).set(update.toolCallId, callBlock(event)),
+          seq: Math.max(previous?.seq ?? 0, anchorSeq ?? event.seq),
+        }
+      }
+      ctx.uiConversation.events.register({
+        kind: 'agy-trajectory-turn-calls', target: 'trajectory',
+        match: { [activityEvent]: event => ({ id: String(event.data.turn), role: 'start' }) },
+        start: (_context, match) => collectCalls(undefined, match),
+        update: (context, match) => collectCalls(context.state, match),
+        buildViewNode(context) {
+          const event = context.start.event
+          const { blocks, seq } = context.state
+          if (!blocks.size) return null
+          // Context 行跟随下一条助手节点确定所属轮次，因此调用组排在本轮观察之后。
+          return { ...trajectoryNode(context, { kind: 'node', node: {
+            kind: 'assistant', seq, time: activityTime(event), turn: event.data.turn, step: 0,
+            blocks: [...blocks.values()],
+          } }), anchorSeq: seq }
+        },
+      })
+      ctx.uiConversation.events.register({
+        kind: 'agy-trajectory-plan', target: 'trajectory',
+        match: { [activityEvent]: event => event.data.update.sessionUpdate === 'plan'
+          ? { id: String(event.data.turn), role: 'start' } : null },
+        start: (_context, match) => match.event, update: (_context, match) => match.event,
+        buildViewNode(context) {
+          const { entries } = context.state.data.update
+          const text = [t('plan'), ...entries.map(entry => entry.content + ' · ' + t(entry.status))].join('\n')
+          return activityContext(context, text)
+        },
+      })
     }
 
     function turnItems(history, turnNumber) {
@@ -941,6 +1075,7 @@ window.__ModuleLoader__.load({
       }, 'AGY activity styles')
       const conversationT = ctx.locale.bind('conversation')
       const questionT = ctx.locale.bind('question')
+      ctx.inject(['uiConversation'], scope => registerTrajectory(scope, scope.locale.bind(NS)))
       const questionDrafts = defineStore({
         init: () => ({ draft: null }), persist: 'agy.questions.v1',
         actions: {

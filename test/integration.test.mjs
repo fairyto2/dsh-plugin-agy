@@ -85,11 +85,48 @@ function replies(events) {
     .map(e => e.data.message.content.filter(part => part.type === 'text').map(part => part.text).join(''))
 }
 
+test('会话日志按轮次记录 AGY 计划与命令，DSH 不重复调度已经执行的工具', async () => {
+  const s = await session()
+  await s.prompt('activity')
+  await s.finish()
+  await s.prompt('shell exit 7')
+  const log = await s.finish(2)
+  const records = log.filter(event => event.type === 'plugin:agy/activity')
+  const plans = records.filter(event => event.data.turn === 1 && event.data.update.sessionUpdate === 'plan')
+  assert.ok(plans.length >= 2)
+  assert.equal(plans[0].data.update.entries[0].status, 'in_progress')
+  assert.equal(plans.at(-1).data.update.entries[0].status, 'completed')
+  const commands = records.filter(event => event.data.turn === 2 && event.data.update.kind === 'execute')
+  assert.deepEqual(commands.map(event => event.data.update.status), ['in_progress', 'completed'])
+  const command = commands.at(-1).data.update
+  assert.equal(command.toolCallId, commands[0].data.update.toolCallId)
+  assert.equal(command.rawInput.CommandLine, 'exit 7')
+  assert.equal(command.rawOutput.exit_code, 7)
+  assert.ok(records.every(event => event.ignorable === true && event.surfaceOp === undefined))
+  assert.ok(!log.some(event => event.type === 'tool/call' || event.type === 'tool/result'))
+  assert.deepEqual(replies(log), ['Index review finished', 'Exit code 7'])
+})
+
 async function imagePart() {
   const playwright = dirname(fileURLToPath(import.meta.resolve('playwright-core/package.json')))
   const data = await readFile(resolve(playwright, 'lib/server/chromium/appIcon.png'), 'base64')
   return { type: 'image', name: 'browser.png', mediaType: 'image/png', data }
 }
+
+test('延迟到达的命令输出保留在发起调用的轮次', async () => {
+  const s = await session()
+  await s.prompt('trace-deferred-start')
+  const first = (await s.finish()).find(event => event.type === 'plugin:agy/activity' &&
+    event.data.update.status === 'in_progress')
+  assert.ok(first)
+  await s.prompt('trace-deferred-end')
+  const calls = (await s.finish(2)).filter(event => event.type === 'plugin:agy/activity' &&
+    event.data.update.toolCallId === first.data.update.toolCallId)
+  assert.deepEqual(calls.map(({ data }) => [data.turn, data.step, data.update.status]), [
+    [1, first.data.step, 'in_progress'], [1, first.data.step, 'completed'],
+  ])
+  assert.equal(calls.at(-1).data.update.rawOutput.output, 'deferred output')
+})
 
 function checkImage(events, id) {
   const messages = events.filter(event => event.type === 'user/message' && event.data.source.rpcId === id)

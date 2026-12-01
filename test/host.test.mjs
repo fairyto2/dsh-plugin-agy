@@ -10,6 +10,7 @@ import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { parse } from 'yaml'
 import { AgyBridge } from '../host/agy.mjs'
 import { configureSystemProxy } from '../host/agy-proxy.mjs'
+import { activityType, historicalActivities } from '../host/dsh-activity.mjs'
 import { ConversationState, RevisionSignal, domainSpec } from '../host/dsh-state.mjs'
 
 test('安装清单中的预设、客户端和翻译资源可以从本包读取', async () => {
@@ -64,8 +65,9 @@ test('工具增量按轮次合并，配置、用量和已转发消息随会话�
   await nextUpdate
   assert.equal(state.revision, revision + 1)
   assert.equal(state.waiters.size, 0)
-  state.update(1, { sessionUpdate: 'tool_call_update', toolCallId: callId, title: null,
+  const completed = state.update(1, { sessionUpdate: 'tool_call_update', toolCallId: callId, title: null,
     status: 'completed', rawOutput: result })
+  assert.deepEqual(completed, { ...call, status: 'completed', rawOutput: result })
   state.update(2, call)
   state.update(1, { sessionUpdate: 'usage_update', used: 8, size: 1024 })
   const usage = { sessionUpdate: 'usage_update', used: 33, size: 1024 }
@@ -96,6 +98,28 @@ test('工具增量按轮次合并，配置、用量和已转发消息随会话�
   restored.store({ cwd: directory })
   await assert.rejects(restored.flush(), { code: 'closed' })
   assert.equal(restored.snapshot().error, restored.storageError.message)
+})
+
+test('旧活动只恢复一次，保留可确定的轮次和步骤，历史时间为空', () => {
+  const call = { sessionUpdate: 'tool_call_update', toolCallId: 'read-1', status: 'completed' }
+  const plan = { sessionUpdate: 'plan', entries: [] }
+  const history = [
+    { turn: 0, update: call }, { turn: 1, update: call }, { turn: 1, update: plan },
+    { turn: 1, update: { sessionUpdate: 'usage_update', used: 1, size: 512 } },
+    { turn: 2, update: call }, { turn: 3, update: call },
+  ]
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } }, { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'turn/start', data: { turn: 2 } }, { type: 'step/start', data: { turn: 2, step: 1 } },
+    { type: 'step/start', data: { turn: 2, step: 2 } }, { type: 'turn/start', data: { turn: 3 } },
+    { type: activityType, data: { turn: 1, step: 1, update: plan } },
+  ].map((event, seq) => ({ ...event, seq }))
+  const recovered = historicalActivities(history, events)
+  assert.deepEqual(recovered, [1, 2].map(turn => ({
+    turn, step: turn === 1 ? 1 : null, anchorSeq: turn === 1 ? 1 : 2,
+    historical: true, time: null, update: { ...call, sessionUpdate: 'tool_call' },
+  })))
+  assert.deepEqual(historicalActivities(history, events.concat(recovered.map(data => ({ type: activityType, data })))), [])
 })
 
 test('长轮询在客户端中止、服务关闭或请求超时后释放监听器', { timeout: 30000 }, async () => {

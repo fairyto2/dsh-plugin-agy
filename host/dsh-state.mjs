@@ -10,6 +10,7 @@ const recordSchema = z.object({
   modes: json,
   commands: z.array(json),
   forwarded: z.array(z.string()).default([]),
+  activityVersion: z.literal(1).optional(),
   history: z.array(z.object({ turn: z.number().int(), update: json })),
 })
 
@@ -20,7 +21,7 @@ export const domainSpec = defineDomain({
 })
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, capabilities: {}, configOptions: [], modes: null, commands: [], forwarded: [], history: [] }
+  return { sessionId: null, cwd: null, capabilities: {}, configOptions: [], modes: null, commands: [], forwarded: [], history: [], activityVersion: 1 }
 }
 
 export class RevisionSignal {
@@ -113,23 +114,19 @@ export class ConversationState extends RevisionSignal {
       const position = history.findIndex(item => item.turn === turn &&
         item.update.toolCallId === update.toolCallId &&
         ['tool_call', 'tool_call_update'].includes(item.update.sessionUpdate))
-      if (position >= 0) {
-        const previous = history[position].update
-        const changes = Object.fromEntries(Object.entries(update).filter(([, value]) => value != null))
-        history[position] = { turn, update: { ...previous, ...changes, sessionUpdate: 'tool_call' } }
-        this.store({ history })
-        return
-      }
+      const changes = Object.fromEntries(Object.entries(update).filter(([, value]) => value != null))
+      update = { ...history[position]?.update, ...changes, sessionUpdate: 'tool_call' }
+      if (position >= 0) history[position] = { turn, update }
+      else history.push({ turn, update })
     } else if (type === 'plan' || type === 'usage_update') {
       const position = history.findLastIndex(item => item.turn === turn && item.update.sessionUpdate === type)
-      if (position >= 0) {
-        history[position] = { turn, update }
-        this.store({ history })
-        return
-      }
+      if (position >= 0) history[position] = { turn, update }
+      else history.push({ turn, update })
+    } else {
+      history.push({ turn, update })
     }
-    history.push({ turn, update })
     this.store({ history })
+    return update
   }
 
   snapshot() {
