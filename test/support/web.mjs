@@ -6,7 +6,8 @@ import { chromium } from 'playwright-core'
 
 // 只从独立 DSH 的启动日志读取登录链接，避免将凭据写入测试报告。
 export async function openWorkspace(t) {
-  const log = await readFile(process.env.DSH_TEST_LAUNCH_LOG ?? '.work/run/dsh.log', 'utf8')
+  assert.ok(process.env.DSH_TEST_LAUNCH_LOG, '请指定独立 DSH 测试实例的启动日志')
+  const log = await readFile(process.env.DSH_TEST_LAUNCH_LOG, 'utf8')
   const login = log.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w.-]+/)?.[0]
   assert.ok(login, '缺少本机 DSH 测试实例的启动链接')
   const root = resolve('.work/browser-tests')
@@ -37,12 +38,14 @@ export async function openWorkspace(t) {
     return (await response.json()).result
   }, workspace)
   assert.ok(created.ok)
+  const { workspaceId } = created.value.workspace
+  assert.ok(workspaceId)
   await page.reload()
-  const workspaceRow = page.locator('[data-row-key="workspace:' + created.value.workspaceId + '"]')
+  const workspaceRow = page.locator('[data-row-key="workspace:' + workspaceId + '"]')
   await workspaceRow.hover()
   const [opening] = await Promise.all([
     page.waitForResponse(res => res.url().endsWith('/api/session/create') &&
-      res.request().postDataJSON()?.payload.args.request.workspaceId === created.value.workspaceId),
+      res.request().postDataJSON()?.payload.args.request.workspaceId === workspaceId),
     workspaceRow.getByRole('button', { name: 'New session in ' + basename(workspace), exact: true }).click(),
   ])
   const { result } = await opening.json()

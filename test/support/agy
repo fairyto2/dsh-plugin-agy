@@ -17,6 +17,7 @@ const choices = {
 const names = { mode: 'Mode', model: 'Model', thought_level: 'Thinking level' }
 const permissions = [
   { optionId: 'reject', kind: 'reject_once', name: 'Reject once' },
+  { optionId: 'reject-always', kind: 'reject_always', name: 'Always reject' },
   { optionId: 'allow-always', kind: 'allow_always', name: 'Always allow' },
   { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
 ]
@@ -102,8 +103,17 @@ async function shell(client, command) {
   // 两个固定命令提供成功与失败的模型返回，测试代理不执行 shell 输入。
   assert.ok(['pwd', 'exit 7'].includes(command))
   const toolCallId = randomUUID()
-  await notify(client, { sessionUpdate: 'tool_call', toolCallId, kind: 'execute', title: command,
-    status: 'in_progress', rawInput: { CommandLine: command } })
+  const toolCall = { toolCallId, kind: 'execute', title: command, rawInput: { CommandLine: command } }
+  if (command === 'pwd') {
+    await notify(client, { sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+    const { outcome } = await client.request('session/request_permission', {
+      sessionId: session.id, options: permissions, toolCall,
+    })
+    assert.deepEqual(outcome, { outcome: 'selected', optionId: 'allow' })
+    await notify(client, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' })
+  } else {
+    await notify(client, { sessionUpdate: 'tool_call', ...toolCall, status: 'in_progress' })
+  }
   const output = command === 'pwd' ? process.cwd() : ''
   const exitCode = command === 'pwd' ? 0 : 7
   await notify(client, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',

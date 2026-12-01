@@ -186,7 +186,8 @@ async function answerFileApproval(session, file, responseKind) {
 }
 
 for (const [responseKind, label] of [
-  ['allow_once', '允许本次'], ['allow_always', '始终允许'], ['reject_once', '拒绝'], ['cancelled', '取消'],
+  ['allow_once', '允许本次'], ['allow_always', '始终允许'], ['reject_once', '拒绝本次'],
+  ['reject_always', '始终拒绝'], ['cancelled', '取消'],
 ]) {
   test(`窄屏 Write 审批：${label}后恢复输入框，文件状态符合审批结果`, async t => {
     const session = await selectAgy(await openWorkspace(t))
@@ -196,7 +197,7 @@ for (const [responseKind, label] of [
     await send(session, 'edit')
     await answerFileApproval(session, file, responseKind)
     await finish(session)
-    if (responseKind === 'reject_once' || responseKind === 'cancelled') {
+    if (responseKind.startsWith('reject_') || responseKind === 'cancelled') {
       await assert.rejects(readFile(resolve(workspace, file)), { code: 'ENOENT' })
       return
     }
@@ -236,7 +237,7 @@ test('Read 和 Edit 分别展示读取内容与替换差异，文件链接可打
   await readToggle.press('Space')
   await read.first().locator('.agy-tool-body').waitFor({ state: 'hidden' })
   assert.match(await edit.last().locator('.agy-diff-count').innerText(), /^\+1\s+-1$/)
-  await edit.last().locator('[role=button][aria-expanded]').click()
+  await edit.last().locator('.agy-tool-title').click()
   assert.match(await edit.last().locator('.agy-tool-body').innerText(), /Original/)
   assert.match(await edit.last().locator('.agy-tool-body').innerText(), /Verified/)
   assert.equal((await readFile(resolve(workspace, file), 'utf8')).trim(), 'Verified')
@@ -253,9 +254,8 @@ for (const [command, exitCode] of [['pwd', 0], ['exit 7', 7]]) {
     await send(session, 'shell ' + command)
     const approval = page.locator('.agy-approval-root')
     const row = page.locator('.agy-tool').filter({ has: page.locator('.agy-tool-title').filter({ hasText: /^Bash$/ }) }).first()
-    const result = exitCode ? row.locator('.agy-exit-code') : page.locator('.agy-tool[data-status=completed]').first()
-    await approval.or(result).first().waitFor({ timeout: 90_000 })
-    if (await approval.isVisible()) {
+    if (command === 'pwd') {
+      await approval.waitFor()
       assert.equal((await approval.locator('.agy-approval-command').innerText()).trim(), command)
       const approvalId = await approval.getAttribute('data-approval-key')
       const pending = (await stateOf(session)).pending.find(item => item.id === approvalId)
