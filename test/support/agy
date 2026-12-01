@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Readable, Writable } from 'node:stream'
+import { AgentApp, PROTOCOL_VERSION, ndJsonStream } from '@agentclientprotocol/sdk'
+import { showActivity } from './activity.mjs'
+
+assert.equal(process.argv[2], 'acp')
+
+const choices = {
+  mode: [['default', 'Default'], ['plan', 'Plan'], ['acceptEdits', 'Accept edits']],
+  model: [['mock-standard', 'Mock Standard'], ['mock-fast', 'Mock Fast']],
+  thought_level: [['low', 'Low'], ['high', 'High']],
+}
+const names = { mode: 'Mode', model: 'Model', thought_level: 'Thinking level' }
+const permissions = [
+  { optionId: 'reject', kind: 'reject_once', name: 'Reject once' },
+  { optionId: 'allow-always', kind: 'allow_always', name: 'Always allow' },
+  { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
+]
+let session
+let waiting
+let clientCapabilities
+
+function settings() {
+  const configOptions = Object.entries(choices).map(([id, entries]) => ({
+    type: 'select', category: id, id, name: names[id], currentValue: session.settings[id],
+    options: entries.map(([value, name]) => ({ value, name })),
+  }))
+  return { configOptions, modes: {
+    currentModeId: session.settings.mode,
+    availableModes: choices.mode.map(([id, name]) => ({ id, name })),
+  } }
+}
+
+function recordPath(id) {
+  assert.match(id, /^[\da-f-]{36}$/i)
+  return join(process.cwd(), '.agy-test-sessions', id + '.json')
+}
+
+async function save() {
+  await writeFile(recordPath(session.id), JSON.stringify(session))
+}
+
+async function setOption(id, value) {
+  assert.ok(choices[id]?.some(([option]) => option === value), '未知测试配置')
+  session.settings[id] = value
+  await save()
+}
+
+function notify(client, update) {
+  return client.notify('session/update', { sessionId: session.id, update })
+}
+
+async function openSession({ client, params }) {
+  assert.equal(params.cwd, process.cwd())
+  if (params.sessionId) {
+    session = JSON.parse(await readFile(recordPath(params.sessionId), 'utf8'))
+  } else {
+    session = { id: randomUUID(), settings: { mode: 'default', model: 'mock-standard', thought_level: 'low' } }
+    await mkdir(join(process.cwd(), '.agy-test-sessions'), { recursive: true })
+    await save()
+  }
+  await notify(client, { sessionUpdate: 'available_commands_update',
+    availableCommands: [{ name: 'compact', description: 'Compact this test conversation' }] })
+  return { sessionId: session.id, ...settings() }
+}
+
+async function readRecord(client, filename) {
+  const path = join(process.cwd(), filename)
+  const oldText = await readFile(path, 'utf8')
+  const toolCallId = randomUUID()
+  await notify(client, { sessionUpdate: 'tool_call', toolCallId, name: 'read_file', kind: 'read', status: 'in_progress',
+    title: 'File ' + filename, rawInput: { Path: path }, locations: [{ path }] })
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+    rawOutput: oldText, content: [{ type: 'content', content: { type: 'text', text: oldText } }] })
+  return oldText
+}
+
+async function editFile(client, replace) {
+  const filename = replace ? 'record.txt' : 'style-check.txt'
+  const path = join(process.cwd(), filename)
+  const oldText = replace ? await readRecord(client, filename) : null
+  const newText = 'Verified\n'
+  const toolCall = { toolCallId: randomUUID(), name: replace ? 'edit_file' : 'write_file', kind: 'edit', title: 'File ' + filename,
+    locations: [{ path }], content: [{ type: 'diff', path, oldText, newText }],
+    rawInput: replace ? { Path: path, Target: oldText, Replacement: newText } : { Path: path, Content: newText } }
+  await notify(client, { sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+  const { outcome } = await client.request('session/request_permission', {
+    sessionId: session.id, options: permissions, toolCall,
+  })
+  const allowed = outcome.outcome === 'selected' && ['allow', 'allow-always'].includes(outcome.optionId)
+  if (allowed) await writeFile(path, newText, { flag: replace ? 'w' : 'wx' })
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId,
+    status: allowed ? 'completed' : 'failed', rawOutput: allowed ? 'File saved' : 'Permission declined' })
+  return allowed ? 'File saved' : 'Permission declined'
+}
+
+async function shell(client, command) {
+  // 两个固定命令提供成功与失败的模型返回，测试代理不执行 shell 输入。
+  assert.ok(['pwd', 'exit 7'].includes(command))
+  const toolCallId = randomUUID()
+  await notify(client, { sessionUpdate: 'tool_call', toolCallId, kind: 'execute', title: command,
+    status: 'in_progress', rawInput: { CommandLine: command } })
+  const output = command === 'pwd' ? process.cwd() : ''
+  const exitCode = command === 'pwd' ? 0 : 7
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+    rawOutput: { output, exit_code: exitCode } })
+  return 'Exit code ' + exitCode
+}
+
+async function askForm(client) {
+  const answer = await client.request('elicitation/create', {
+    sessionId: session.id, mode: 'form', message: 'Choose a color',
+    requestedSchema: { type: 'object', properties: {
+      choice: { type: 'string', title: 'Color', enum: ['blue', 'green'] },
+    }, required: ['choice'] },
+  })
+  return 'form: ' + (answer.action === 'accept' ? answer.content.choice : answer.action)
+}
+
+async function runPrompt({ params, client }) {
+  assert.equal(params.sessionId, session.id)
+  const text = params.prompt.filter(part => part.type === 'text').map(part => part.text).join('')
+  const image = params.prompt.find(part => part.type === 'image')
+  let reply
+  if (image) {
+    reply = 'image: ' + image.mimeType + ' ' + createHash('sha256').update(Buffer.from(image.data, 'base64')).digest('hex')
+  } else if (text === 'wait') {
+    assert.equal(waiting, undefined)
+    waiting = Promise.withResolvers()
+    const toolCallId = randomUUID()
+    await notify(client, { sessionUpdate: 'tool_call', toolCallId, kind: 'other',
+      title: 'Wait for follow-up', status: 'in_progress' })
+    const stopReason = await waiting.promise
+    waiting = undefined
+    await notify(client, { sessionUpdate: 'tool_call_update', toolCallId,
+      status: stopReason === 'cancelled' ? 'failed' : 'completed' })
+    return { stopReason }
+  } else if (text.startsWith('steer ')) {
+    assert.ok(waiting, '追加指令前需要发起等待请求')
+    reply = text.slice('steer '.length)
+  } else if (text.startsWith('remember ')) {
+    session.memory = text.slice('remember '.length)
+    await save()
+    reply = session.memory
+  } else if (text === 'recall') {
+    assert.ok(session.memory)
+    reply = session.memory
+  } else if (text === 'edit' || text === 'read-edit') {
+    reply = await editFile(client, text === 'read-edit')
+  } else if (text === 'read') {
+    reply = await readRecord(client, 'style-check.txt')
+  } else if (text === 'shell' || text.startsWith('shell ')) {
+    reply = await shell(client, text === 'shell' ? 'pwd' : text.slice('shell '.length))
+  } else if (text === 'form') {
+    reply = await askForm(client)
+  } else if (text === 'activity') {
+    await showActivity(update => notify(client, update), clientCapabilities)
+    reply = 'Index review finished'
+  } else if (text === '/compact') {
+    reply = 'Conversation compacted'
+  } else {
+    reply = text.startsWith('echo ') ? text.slice('echo '.length) : text
+  }
+  await notify(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } })
+  if (text.startsWith('steer ')) waiting.resolve('end_turn')
+  return { stopReason: 'end_turn' }
+}
+
+const app = new AgentApp()
+  .onRequest('initialize', ({ params }) => {
+    clientCapabilities = params.clientCapabilities
+    return {
+      protocolVersion: PROTOCOL_VERSION, agentInfo: { name: 'mock-agy', version: '1' },
+      agentCapabilities: { sessionCapabilities: { resume: {}, close: {} },
+        promptCapabilities: { image: true, embeddedContext: true } }, authMethods: [],
+    }
+  })
+  .onRequest('session/new', openSession)
+  .onRequest('session/resume', openSession)
+  .onRequest('session/close', () => ({}))
+  .onRequest('session/set_mode', async ({ params, client }) => {
+    await setOption('mode', params.modeId)
+    await notify(client, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId })
+    return {}
+  })
+  .onRequest('session/set_config_option', async ({ params }) => {
+    await setOption(params.configId, params.value)
+    return { configOptions: settings().configOptions }
+  })
+  .onRequest('session/prompt', runPrompt)
+  .onNotification('session/cancel', () => { waiting?.resolve('cancelled') })
+
+const connection = app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)))
+await connection.closed

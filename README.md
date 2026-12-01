@@ -63,29 +63,17 @@ dsh web
 
 `cordis.patch.yml` 注册宿主插件和会话预设。`index.mjs` 将 AGY 会话交给执行适配器。`host/` 负责 ACP 通信、代理及会话状态，`client/index.js` 将渲染组件和快捷操作接入 DSH 输入框和聊天记录。
 
-安装依赖后，在仓库根目录运行测试。
+在仓库根目录执行 `npm ci` 后，可以运行以下测试。模型响应由 `test/support/agy` 按用例生成。测试进程通过 ACP 标准输入输出通信，文件、附件与会话记录均写入独立的测试工作区。
 
-| 命令 | 检查内容 | 所需环境 |
+| 命令 | 检查内容 | 运行环境 |
 | --- | --- | --- |
-| `npm test` | ACP 握手、进程清理，以及可执行文件缺失时的错误处理 | 本机 AGY CLI |
-| `npm run test:live` | 向 AGY 发送消息，关闭子进程后恢复同一会话并验证回复 | 已登录的 AGY、可用网络 |
-| `npm run test:web` | 在真实 Chrome 中验证模式、模型、斜线命令、刷新恢复和窄屏布局 | 已登录的 AGY、Chrome、独立 DSH Web 实例 |
+| `npm test` | 插件预设、代理、附件转换、状态持久化、ACP 握手、关闭及恢复会话 | Node.js |
+| `npm run test:session`（也可使用 `npm run test:live`） | 在新的测试模型进程中恢复会话并读取上一轮内容 | Node.js |
+| `npm run test:web` | DSH HTTP 接口、图片消息去重、追加与取消、交互表单，以及 Chrome 中的工具调用、审批、输入框和快捷键 | Node.js、DSH、pnpm、Chrome |
 
-运行浏览器测试时，在第一个终端启动独立实例。以下命令会在 `.work/` 中保存测试配置和包含本机登录链接的启动日志。
+`npm run test:web` 会创建独立的 DSH Web 配置，安装当前仓库中的插件，并在测试结束后关闭服务。默认端口为 38144，可通过 `DSH_TEST_PORT` 修改。自定义 Chrome 路径使用 `CHROME_BIN`。测试配置和含本地登录链接的启动日志保存在已被 Git 忽略的 `.work/` 下。
 
-```sh
-umask 077
-mkdir -p .work/web-test
-export DSH_HOME="$PWD/.work/web-test/dsh-home"
-dsh plugin --profile web add "$PWD"
-dsh web --no-open --port 38144 > .work/web-test/launch.log 2>&1
-```
-
-在第二个终端进入同一仓库，执行下列命令。测试会创建独立工作区。若 Chrome 安装在自定义路径，可设置 `CHROME_BIN`。测试完成后，在第一个终端按 `Ctrl+C` 停止服务。
-
-```sh
-DSH_TEST_LAUNCH_LOG="$PWD/.work/web-test/launch.log" npm run test:web
-```
+GitHub Actions 工作流 `Plugin tests` 在推送、拉取请求和手动运行时执行。Linux 和 macOS 运行后端与 ACP 测试，Linux 另行启动 DSH 和 Chrome 执行集成测试。工作流使用固定模型响应，无需模型账户或 API 密钥。
 
 ## 反馈与贡献
 

@@ -6,9 +6,10 @@
   "type": "module",
   "main": "./index.mjs",
   "scripts": {
-    "test": "node --test test/bridge.test.mjs",
-    "test:live": "node --test test/session.test.mjs",
-    "test:web": "node --test test/web.test.mjs"
+    "test": "node --test test/bridge.test.mjs test/host.test.mjs test/input.test.mjs test/session.test.mjs",
+    "test:session": "node --test test/session.test.mjs",
+    "test:live": "npm run test:session",
+    "test:web": "bash test/run-web.sh"
   },
   "exports": {
     ".": "./index.mjs",
@@ -17,8 +18,20 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["index.mjs", "host", "client", "locale", "icon.svg", "cordis.patch.yml", "README.md", "test"],
-  "engines": { "node": ">=22", "dsh": "0.2.1-rc.5 || 0.2.2-rc.5" },
+  "files": [
+    "index.mjs",
+    "host",
+    "client",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "test"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": "0.2.1-rc.5 || 0.2.2-rc.5"
+  },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.4.0",
     "@deepseek-ai/cordis": "4.0.5",
@@ -29,14 +42,23 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "playwright-core": "1.65.1"
+    "@deepseek-ai/dsh-attachment-local": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-storage-json": "0.2.1-rc.5",
+    "playwright-core": "1.65.1",
+    "yaml": "2.9.1"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-chat", "@deepseek-ai/dsh-api-remotes"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
     }
   }
 }

@@ -3,12 +3,12 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { AgyBridge } from '../host/agy.mjs'
 
-test('与本机 AGY 协商 ACP 能力，并释放进程', async () => {
-  const bridge = new AgyBridge({ cwd: process.cwd() })
+test('与测试模型进程协商 ACP 能力，并释放进程', async () => {
+  const bridge = new AgyBridge({ cwd: process.cwd(), command: resolve('test/support/agy') })
   try {
     const info = await bridge.initialize()
     assert.equal(info.protocolVersion, 1)
-    assert.ok(info.agentInfo.name)
+    assert.equal(info.agentInfo.name, 'mock-agy')
     assert.ok(info.agentCapabilities.sessionCapabilities.resume)
   } finally {
     await bridge.close()

@@ -144,7 +144,7 @@ export class AgyBridge {
     const info = await this.#connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       clientInfo: { name: 'dsh-plugin-agy', title: 'DeepSeek Harness', version: '0.1.3' },
-      clientCapabilities: { elicitation: { form: {} } },
+      clientCapabilities: { elicitation: { form: {} }, session: { compaction: {}, notices: {} } },
     }, deadline(60_000))
     if (info.protocolVersion !== PROTOCOL_VERSION) throw new Error(`AGY ACP 协议版本不兼容（${info.protocolVersion}）`)
     this.agentCapabilities = info.agentCapabilities

@@ -2,15 +2,19 @@ window.__ModuleLoader__.load({
   id: 'dsh-plugin-agy',
   factory(require) {
     const React = require('react')
-    const { DiffBlock, IconChevronDownOutlineRegular, IconSlidersTwoOutlineRegular, MarkdownText, Menu } =
-      require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button, DiffBlock, DisclosureRow, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
+      IconEditOutlineRegular, IconGlobeOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
+      MarkdownText, Menu, StateDot, Tag, TerminalBlock, TextShimmer, diffTotals,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'agyCli'
     const copy = {
       zh: {
         connecting: '正在读取 AGY 会话…', retry: '重新连接', mode: 'AGY 模式', plan: '任务计划',
         noModes: '当前 AGY 会话没有提供可选模式。',
-        allow: '权限请求', answer: '提交回答', decline: '拒绝回答', cancel: '取消', select: '请选择',
+        allow: '权限请求', waitingApproval: '等待审批', approvalDetails: '审批详情',
+        answer: '提交回答', decline: '拒绝回答', cancel: '取消', select: '请选择',
         copy: '复制', copied: '已复制', wrap: '自动换行', unwrap: '关闭换行', code: '代码',
         expand: '展开其余行', collapse: '收起', footnotes: '脚注', detail: '详细信息',
         pending: '待处理', in_progress: '执行中', completed: '已完成', failed: '失败',
@@ -23,7 +27,8 @@ window.__ModuleLoader__.load({
       en: {
         connecting: 'Loading AGY session…', retry: 'Reconnect', mode: 'AGY mode', plan: 'Plan',
         noModes: 'This AGY session offers no mode choices.',
-        allow: 'Permission request', answer: 'Submit', decline: 'Decline', cancel: 'Cancel', select: 'Select',
+        allow: 'Permission request', waitingApproval: 'Waiting for approval', approvalDetails: 'Approval details',
+        answer: 'Submit', decline: 'Decline', cancel: 'Cancel', select: 'Select',
         copy: 'Copy', copied: 'Copied', wrap: 'Wrap lines', unwrap: 'Disable wrapping', code: 'Code',
         expand: 'Show remaining lines', collapse: 'Collapse', footnotes: 'Footnotes', detail: 'Details',
         pending: 'Pending', in_progress: 'In progress', completed: 'Completed', failed: 'Failed',
@@ -37,7 +42,27 @@ window.__ModuleLoader__.load({
 
     const style = `
       .agy-panel,.agy-card{font:inherit;color:inherit;min-width:0;overflow-wrap:anywhere}
-      .agy-live{max-height:min(42vh,360px);overflow:auto}
+      .agy-live{box-sizing:border-box;width:min(calc(100% - 32px),var(--dsh-chat-content-width));margin-inline:auto;max-height:min(42vh,360px);overflow:auto}
+      .agy-tool{display:flex;flex-direction:column;min-width:0}
+      .agy-tool-title{font-weight:400}
+      .agy-tool-separator{background:var(--dsw-alias-label-caption);border-radius:1px;flex:none;width:2px;height:2px;margin:0 8px}
+      .agy-tool-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px)}
+      .agy-tool button.agy-tool-summary,.agy-location{border:0;background:transparent;color:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;padding:0;text-align:start}
+      .agy-tool-failure{color:var(--dsw-alias-state-error-primary);white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);margin-inline-start:8px}
+      .agy-exit-code{flex:none;gap:5px;margin-inline-start:8px}.agy-exit-dot{background:var(--dsw-alias-state-error-primary);border-radius:50%;width:4px;height:4px}
+      .agy-diff-count{flex:none;white-space:nowrap;margin-inline-start:10px;font:var(--dsw-font-markdown-code-block-small)}
+      .agy-tool:has([aria-expanded=true]) .agy-added,.agy-tool:hover .agy-added{color:var(--dsw-alias-state-success-primary)}
+      .agy-tool:has([aria-expanded=true]) .agy-removed,.agy-tool:hover .agy-removed{color:var(--dsw-alias-state-error-primary)}
+      .agy-tool-body{margin:4px 0 4px 4px;min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
+      .agy-tool-body img,.agy-tool-body audio{max-width:100%}.agy-tool-body img{max-height:48vh;object-fit:contain}
+      .agy-tool-body>details pre,.agy-io pre{white-space:pre-wrap;overflow:auto;max-height:260px;tab-size:4}
+      .agy-tool-body .agy-terminal{--dsl-terminal-command-whitespace:pre-wrap;--dsl-terminal-output-max-height:224px;--dsl-terminal-font:var(--dsw-font-markdown-code-block-small);border:.5px solid var(--dsw-alias-border-l1)}
+      .agy-io{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+      .agy-io-section{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:14px;padding:12px 16px;max-height:150px;overflow:auto}
+      .agy-io-section+.agy-io-section{border-top:.5px solid var(--dsw-alias-border-l2)}
+      .agy-io-section>span{color:var(--dsw-alias-label-caption)}.agy-io-section>pre{margin:0;font:inherit;max-height:none}
+      .agy-tool-locations{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0;font:var(--dsw-font-xs-13)}
+      .agy-sr-only{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
       .agy-mode-trigger{display:inline-flex;align-items:center;gap:4px;height:28px;min-width:0;max-width:min(220px,38cqw);padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;cursor:pointer}
       .agy-mode-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
       .agy-mode-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
@@ -49,7 +74,7 @@ window.__ModuleLoader__.load({
       .agy-panel summary,.agy-card>summary{cursor:pointer;font-weight:550}
       .agy-panel label{display:grid;gap:4px;margin:7px 0}
       .agy-panel select,.agy-panel input{font:inherit;color:inherit;background:var(--color-background,Canvas);border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:5px;max-width:100%;padding:4px 7px}
-      .agy-panel button,.agy-card button{font:inherit;color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:6px;padding:3px 9px;background:transparent;cursor:pointer}
+      .agy-request button,.agy-panel>[role=alert] button,.agy-card button{font:inherit;color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:6px;padding:3px 9px;background:transparent;cursor:pointer}
       .agy-panel button:disabled{opacity:.55;cursor:default}.agy-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
       .agy-card,.agy-request{border-inline-start:2px solid color-mix(in srgb,currentColor 28%,transparent);margin:8px 0;padding:4px 0 4px 12px}
       .agy-card pre{overflow:auto;max-height:300px;white-space:pre-wrap;tab-size:4}.agy-card img{max-width:100%;max-height:48vh;object-fit:contain}
@@ -71,15 +96,26 @@ window.__ModuleLoader__.load({
     }
 
     // 一个 DSH 会话的多个轮次共用长轮询，最后一个视图卸载时终止请求。
-    function sessionFeed(id) {
+    function sessionFeed(id, publishPermission) {
       const listeners = new Set()
       let snapshot = { data: null, error: null, expanded: false, ready: false, connecting: false }
       let opening
       let controller
       let generation = 0
+      let permissionId
+      let removePermission
       const query = '?' + new URLSearchParams({ sessionId: id })
       function publish(value) {
         snapshot = { ...snapshot, ...value }
+        const permission = snapshot.data?.pending.find(item => item.kind === 'permission')
+        if (permission?.id !== permissionId) {
+          removePermission?.()
+          permissionId = permission?.id
+          removePermission = permission && publishPermission({
+            sessionId: id, key: 'agy-permission:' + id + ':' + permission.id,
+            kind: 'approval', source: NS, requestId: permission.id,
+          }, async () => {})
+        }
         for (const notify of listeners) notify()
       }
       async function refresh() {
@@ -154,6 +190,7 @@ window.__ModuleLoader__.load({
         dispose() {
           generation++
           controller?.abort()
+          removePermission?.()
         },
         control(action) {
           return request('control', {
@@ -202,22 +239,56 @@ window.__ModuleLoader__.load({
       return details(block.type, { ...block, ...(block.data ? { data: '(' + block.data.length + ')' } : {}) })
     }
 
-    function Tool({ tool, t, openFile, expanded = false }) {
-      const status = tool.status || 'pending'
-      const element = React.useRef(null)
-      React.useEffect(() => { element.current.open = expanded }, [expanded])
-      return h('details', { className: 'agy-card', ref: element },
-        h('summary', null, tool.title || tool.kind || tool.toolCallId, ' · ',
-          h('span', { className: 'agy-status' }, copy.en[status] ? t(status) : status)),
-        details(t('input'), tool.rawInput),
-        tool.locations?.map(({ path, line }, index) => {
-          const label = path + (line != null ? ':' + line : '')
-          return openFile ? h('button', { key: index, type: 'button', onClick: () => openFile(path) }, label)
-            : h('code', { key: index }, label)
-        }),
-        tool.content?.map((item, index) => {
+    const toolViews = new Map([
+      ['read', ['read', IconBrowseOutlineRegular]], ['edit', ['edit', IconEditOutlineRegular]],
+      ['execute', ['bash', IconApiOutlineRegular]], ['search', ['search', IconSearchOutlineRegular]],
+      ['write_file', ['write', IconEditOutlineRegular]], ['search_web', ['webSearch', IconGlobeOutlineRegular]],
+      ['fetch', ['webFetch', IconBrowseOutlineRegular]],
+    ])
+
+    function fileDiff(item) {
+      return { path: item.path, oldText: item.oldText ?? null, newText: item.newText }
+    }
+
+    function terminalLabels(t) {
+      return {
+        commandLine: n => t('terminal.commandLine', { n }), signal: signal => t('terminal.signal', { signal }),
+        exitCode: code => t('terminal.exitCode', { code }), noExitCode: t('terminal.noExitCode'),
+        running: t('terminal.running'), failed: t('terminal.failed'), done: t('terminal.done'),
+        copy: t('copy'), copied: t('copied'), noOutput: t('terminal.noOutput'), collapse: t('collapse'),
+        collapseAria: t('terminal.collapseAria'), expandAria: n => t('terminal.expandAria', { n }),
+        expand: n => t('terminal.expandRest', { n }),
+      }
+    }
+
+    function ioSection(label, value) {
+      return value != null && h('div', { className: 'agy-io-section' }, h('span', null, label), pre(value))
+    }
+
+    function ToolBody({ tool, t, conversationT, openFile }) {
+      const { rawInput, rawOutput } = tool
+      const command = rawInput?.CommandLine
+      const running = tool.status === 'in_progress'
+      const hasExit = typeof rawOutput?.output === 'string' && Number.isInteger(rawOutput.exit_code)
+      const terminal = tool.kind === 'execute' && typeof command === 'string' &&
+        ((running && rawOutput == null) || (hasExit && (tool.status !== 'failed' || rawOutput.exit_code !== 0)))
+      const output = terminal ? rawOutput?.output : rawOutput
+      const content = (tool.content || []).filter(item =>
+        !(item.type === 'content' && item.content.type === 'text' && item.content.text === output))
+      const specialized = terminal || content.some(item => item.type === 'diff')
+      return h('div', { className: 'agy-tool-body' },
+        terminal && h(TerminalBlock, { command, output, exitCode: rawOutput?.exit_code, running,
+          className: 'agy-terminal', maxLines: Infinity, labels: terminalLabels(conversationT) }),
+        tool.locations?.length > 0 && h('div', { className: 'agy-tool-locations' },
+          tool.locations.map(({ path, line }, index) => {
+            const label = path + (line != null ? ':' + line : '')
+            return openFile ? h('button', { key: index, type: 'button', className: 'agy-location',
+              onClick: () => openFile(path, line == null ? undefined : { line }) }, label)
+              : h('code', { key: index }, label)
+          })),
+        content.map((item, index) => {
           if (item.type === 'diff') return h(DiffBlock, {
-            key: index, diffs: [{ path: item.path, oldText: item.oldText ?? null, newText: item.newText }], maxLines: 12,
+            key: index, diffs: [fileDiff(item)], maxLines: 9,
             labels: { ...textLabels(t), copy: t('copy'), copied: t('copied'), collapse: t('collapse'),
               collapseAria: t('collapse'), expand: () => t('expand'), expandAria: () => t('expand') },
           })
@@ -225,7 +296,55 @@ window.__ModuleLoader__.load({
           if (item.type === 'terminal') return h('div', { key: index }, t('terminal'), ' ', h('code', null, item.terminalId))
           return h(React.Fragment, { key: index }, details(item.type, item))
         }),
-        details(t('output'), tool.rawOutput))
+        specialized ? h(React.Fragment, null, details(t('input'), rawInput), details(t('output'), rawOutput))
+          : (rawInput != null || rawOutput != null) && h('div', { className: 'agy-io' },
+            ioSection(conversationT('row.input'), rawInput), ioSection(conversationT('row.output'), rawOutput)))
+    }
+
+    function Tool({ tool, t, conversationT, openFile, cwd, expanded = false }) {
+      const [open, setOpen] = React.useState(expanded)
+      React.useEffect(() => setOpen(expanded), [expanded])
+      const { kind, rawInput, rawOutput, locations } = tool
+      const [titleKey, Icon] = toolViews.get(tool.name) ?? toolViews.get(kind) ?? ['generic', IconSparkleRegular]
+      const path = locations?.[0]?.path || rawInput?.Path
+      const isFile = typeof path === 'string' && path.length > 0 && (kind === 'read' || kind === 'edit')
+      const prefix = cwd && cwd.replace(/[/\\]$/, '') + (cwd.includes('\\') ? '\\' : '/')
+      const fileLabel = isFile && prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path
+      const description = typeof rawInput?.toolSummary === 'string' ? rawInput.toolSummary : ''
+      const summary = (isFile ? fileLabel : description) || tool.title || tool.name || kind || tool.toolCallId
+      const status = tool.status || 'pending'
+      const exitCode = kind === 'execute' && Number.isInteger(rawOutput?.exit_code) ? rawOutput.exit_code : 0
+      const failed = status === 'failed' || exitCode !== 0
+      const counts = React.useMemo(() => {
+        const diffs = tool.content?.filter(item => item.type === 'diff').map(fileDiff)
+        return diffs?.length ? diffTotals(diffs) : null
+      }, [tool.content])
+      const running = status === 'pending' || status === 'in_progress'
+      const expandable = tool.rawInput != null || tool.rawOutput != null || !!locations?.length || !!tool.content?.length
+      const line = locations?.[0]?.line
+      const fileLink = isFile && openFile && !failed
+      function openSummary(event) {
+        event.stopPropagation()
+        openFile(path, line == null ? undefined : { line })
+      }
+      return h('div', { className: 'agy-tool', 'data-call-id': tool.toolCallId, 'data-status': status },
+        h('span', { className: 'agy-sr-only' }, copy.en[status] ? t(status) : status),
+        h(DisclosureRow, { icon: h(Icon, { size: 14 }), title: conversationT('tool.title.' + titleKey),
+          titleClassName: 'agy-tool-title', running, open: open && expandable, expandable, expandOnRowClick: true,
+          keepContentWhenOpen: true, onToggle: () => setOpen(value => !value),
+          collapsedContent: h(React.Fragment, null,
+            h('span', { className: 'agy-tool-separator', 'aria-hidden': true, 'data-shimmer-decoration': true }),
+            h(fileLink ? 'button' : 'span', { className: 'agy-tool-summary', title: isFile ? path : summary,
+              ...(fileLink && { type: 'button', onClick: openSummary, onKeyDown: event => {
+                if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+              } }) },
+              h(TextShimmer, null, summary)),
+            exitCode !== 0 ? h(Tag, { tone: 'neutral', className: 'agy-exit-code' },
+              h('span', { className: 'agy-exit-dot', 'aria-hidden': true }), conversationT('terminal.exitCode', { code: exitCode }))
+              : failed && h('span', { className: 'agy-tool-failure' }, t('failed')),
+            !failed && counts && h('span', { className: 'agy-diff-count' },
+              h('span', { className: 'agy-added' }, '+' + counts.added), ' ', h('span', { className: 'agy-removed' }, '-' + counts.removed))),
+        }, open && expandable && h(ToolBody, { tool, t, conversationT, openFile })))
     }
 
     function turnItems(history, turnNumber) {
@@ -242,7 +361,8 @@ window.__ModuleLoader__.load({
         } else if (type === 'compaction_update' || type === 'compaction_summary_chunk') {
           const key = 'compaction:' + update.compactionId
           const previous = items.get(key) || { sessionUpdate: 'compaction_update', summary: [] }
-          if (type === 'compaction_update') items.set(key, { ...previous, ...update, summary: update.summary ?? previous.summary })
+          if (type === 'compaction_update') items.set(key, { ...previous, ...update,
+            summary: update.summary === undefined ? previous.summary : update.summary ?? [] })
           else {
             const summary = [...previous.summary]
             const last = summary.at(-1)
@@ -262,12 +382,12 @@ window.__ModuleLoader__.load({
       return [...items.entries()]
     }
 
-    function TurnCards({ feed, turn, openFile, t }) {
+    function TurnCards({ feed, turn, openFile, t, conversationT }) {
       const { data, expanded } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
       const items = React.useMemo(() => turnItems(data?.history || [], turn.turn), [data, turn.turn])
       return items.map(([key, update]) => {
         switch (update.sessionUpdate) {
-          case 'tool_call': return h(Tool, { key, tool: update, t, openFile, expanded })
+          case 'tool_call': return h(Tool, { key, tool: update, t, conversationT, cwd: data.cwd, openFile, expanded })
           case 'plan': return h('section', { className: 'agy-card', key }, h('strong', null, t('plan')),
             h('ol', null, update.entries.map((entry, i) => h('li', { key: i }, entry.content, ' · ',
               h('span', { className: 'agy-status' }, copy.en[entry.status] ? t(entry.status) : entry.status)))))
@@ -316,17 +436,58 @@ window.__ModuleLoader__.load({
         schema.description && h('small', null, schema.description))
     }
 
-    function InputRequest({ pending, busy, act, expanded, t }) {
+    const approvalStyle = `
+      .agy-approval-root{display:flex;flex-direction:column;align-items:center;padding:8px calc(var(--dsh-composer-side-clearance) + 16px) 12px}
+      .agy-approval{box-sizing:border-box;width:100%;max-width:var(--dsh-chat-content-width);overflow:hidden;border:1px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-shadow-lv2);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .agy-approval-strip{display:flex;align-items:center;gap:8px;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}
+      .agy-approval-body{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;max-height:var(--dsh-composer-text-max-height);padding:12px 16px 0;overflow-y:auto;overflow-wrap:anywhere}
+      .agy-approval-title{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px}
+      .agy-approval-command{color:var(--dsw-alias-label-tertiary);font:13px/20px var(--ds-font-family-code);white-space:pre-wrap;overflow-wrap:anywhere}
+      .agy-approval-details>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+      .agy-approval-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:14px 16px}
+      .agy-approval-actions button{max-width:100%;height:auto;min-height:32px;white-space:normal;overflow-wrap:anywhere}
+      @media (hover:hover){.agy-approval-reject:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);border-color:transparent;--dsh-button-outline-color:transparent}}
+    `
+
+    function PermissionRequest({ pending, busy, respond, expanded, t, conversationT, openFile }) {
+      const [answered, setAnswered] = React.useState(false)
+      const { toolCall, options } = pending.params
+      const primary = options.find(option => option.kind === 'allow_once')
+      const command = toolCall.rawInput?.CommandLine
+      const paths = toolCall.locations?.map(({ path, line }) => path + (line != null ? ':' + line : ''))
+      const subject = command || (paths?.length ? paths.join('\n') : toolCall.rawInput?.Path)
+      const title = toolCall.title || toolCall.kind || toolCall.toolCallId
+      const hasDetails = toolCall.content?.length || toolCall.rawInput != null || toolCall.rawOutput != null
+      const disabled = busy || answered
+      async function answer(outcome) {
+        if (disabled) return
+        setAnswered(true)
+        if (!await respond({ outcome })) setAnswered(false)
+      }
+      function renderOption(option) {
+        return h(Button, {
+          key: option.optionId, type: 'button', variant: option === primary ? 'primary' : 'outline',
+          className: option.kind.startsWith('reject_') ? 'agy-approval-reject' : undefined, disabled,
+          onClick: () => answer({ outcome: 'selected', optionId: option.optionId }),
+        }, option.name)
+      }
+      return h('div', { className: 'agy-approval-root', 'data-approval-key': pending.id, 'aria-busy': disabled },
+        h('section', { className: 'agy-approval', 'aria-label': t('allow') },
+          h('div', { className: 'agy-approval-strip' }, h(StateDot, { state: disabled ? 'ongoing' : 'warning' }), t('waitingApproval')),
+          h('div', { className: 'agy-approval-body', 'data-approval-scroll': '', tabIndex: 0, role: 'group', 'aria-label': t('approvalDetails') },
+            h('div', { className: 'agy-approval-title' }, title === subject ? t('allow') : title),
+            typeof subject === 'string' && h('div', { className: 'agy-approval-command' }, subject),
+            Boolean(hasDetails) && h('details', { className: 'agy-approval-details', open: expanded },
+              h('summary', null, t('detail')), h(ToolBody, { tool: toolCall, t, openFile, conversationT }))),
+          h('div', { className: 'agy-approval-actions' },
+            h(Button, { type: 'button', variant: 'outline', disabled, onClick: () => answer({ outcome: 'cancelled' }) }, t('cancel')),
+            options.filter(option => option !== primary).map(renderOption), primary && renderOption(primary))))
+    }
+
+    function InputRequest({ pending, busy, act, expanded, t, conversationT, openFile }) {
       const { params, kind, id } = pending
       const respond = result => act({ type: 'respond', id, result })
-      if (kind === 'permission') return h('section', { className: 'agy-request' },
-        h('strong', null, t('allow'), ' · ', params.toolCall?.title || params.toolCall?.toolCallId),
-        params.toolCall && h(Tool, { tool: params.toolCall, expanded, t }),
-        h('div', { className: 'agy-actions' }, params.options.map(option => h('button', {
-          key: option.optionId, type: 'button', disabled: busy,
-          onClick: () => respond({ outcome: { outcome: 'selected', optionId: option.optionId } }),
-        }, option.name)), h('button', { type: 'button', disabled: busy,
-          onClick: () => respond({ outcome: { outcome: 'cancelled' } }) }, t('cancel'))))
+      if (kind === 'permission') return h(PermissionRequest, { key: id, pending, busy, respond, expanded, t, conversationT, openFile })
       const schema = params.requestedSchema
       if (!schema) return h('section', { className: 'agy-request' }, params.message,
         h('button', { type: 'button', disabled: busy, onClick: () => respond({ action: 'decline' }) }, t('decline')))
@@ -381,7 +542,21 @@ window.__ModuleLoader__.load({
       return { busy, failure, perform }
     }
 
-    function LiveActivity({ feed, useSession, useProjection, t }) {
+    function ApprovalComposer({ feed, matched, t, conversationT }) {
+      const { data, expanded, error } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
+      const { busy, failure, perform } = useOperation()
+      const item = data?.pending.find(request => request.id === matched.requestId)
+      if (!item) return null
+      const call = item.params.toolCall
+      const recorded = data.history.findLast(({ update }) => update.toolCallId === call.toolCallId)?.update
+      const toolCall = { ...recorded, ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }
+      const pending = { ...item, params: { ...item.params, toolCall } }
+      return h(React.Fragment, null,
+        h(InputRequest, { pending, t, conversationT, busy, expanded, act: action => perform(() => feed.control(action)) }),
+        (failure || error || data.error) && h('div', { role: 'alert' }, failure || error || data.error))
+    }
+
+    function LiveActivity({ feed, useSession, useProjection, t, conversationT }) {
       const { data, expanded, error, connecting } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
       const running = useSession(state => state.running)
       const currentTurn = useProjection('turnOutline')?.at(-1)
@@ -389,8 +564,8 @@ window.__ModuleLoader__.load({
       const problem = error || data?.error
       if (!(running && currentTurn) && !data?.pending?.length && !failure && !problem) return null
       return h('div', { className: 'agy-panel agy-live' },
-        running && currentTurn && h(TurnCards, { feed, turn: currentTurn, t }),
-        data?.pending?.map(item => h(InputRequest, { key: item.id, pending: item, busy, expanded, t,
+        running && currentTurn && h(TurnCards, { feed, turn: currentTurn, t, conversationT }),
+        data?.pending?.filter(item => item.kind !== 'permission').map(item => h(InputRequest, { key: item.id, pending: item, busy, expanded, t,
           act: action => perform(() => feed.control(action)) })),
         failure && h('div', { role: 'alert' }, failure),
         problem && h('div', { role: 'alert' }, problem, ' ',
@@ -418,20 +593,18 @@ window.__ModuleLoader__.load({
         const action = option ? { type: 'configure', id: option.id, value: id } : { type: 'mode', id }
         feed.control(action).catch(feed.reportError).finally(() => setSaving(false))
       }
-      return h(React.Fragment, null,
-        h('style', null, style),
-        h(Menu, {
-          open: open && !disabled, side: 'top', portal: true, selectedId: currentId,
-          items: modes.map(mode => ({ id: mode.id, label: h('span', { title: mode.description }, mode.name) })),
-          onSelect: choose, onClose: () => setOpen(false),
-          anchor: h('button', { type: 'button', className: 'agy-mode-trigger', disabled,
-            'aria-label': label, 'aria-haspopup': 'menu', 'aria-expanded': open && !disabled, 'aria-busy': connecting || saving,
-            title: connecting ? t('connecting') : ready && !modes.length ? t('noModes') : label,
-            onClick: () => setOpen(!open) },
-            h(IconSlidersTwoOutlineRegular, { size: 14, 'aria-hidden': true }),
-            h('span', { className: 'agy-mode-label' }, caption),
-            h('span', { className: 'agy-mode-chevron', 'aria-hidden': true }, h(IconChevronDownOutlineRegular))),
-        }))
+      return h(Menu, {
+        open: open && !disabled, side: 'top', portal: true, selectedId: currentId,
+        items: modes.map(mode => ({ id: mode.id, label: h('span', { title: mode.description }, mode.name) })),
+        onSelect: choose, onClose: () => setOpen(false),
+        anchor: h('button', { type: 'button', className: 'agy-mode-trigger', disabled,
+          'aria-label': label, 'aria-haspopup': 'menu', 'aria-expanded': open && !disabled, 'aria-busy': connecting || saving,
+          title: connecting ? t('connecting') : ready && !modes.length ? t('noModes') : label,
+          onClick: () => setOpen(!open) },
+          h(IconSlidersTwoOutlineRegular, { size: 14, 'aria-hidden': true }),
+          h('span', { className: 'agy-mode-label' }, caption),
+          h('span', { className: 'agy-mode-chevron', 'aria-hidden': true }, h(IconChevronDownOutlineRegular))),
+      })
     }
 
     const pickerStyle = `
@@ -548,12 +721,20 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, copy), 'AGY dictionaries')
+      ctx.effect(() => {
+        const sheet = document.createElement('style')
+        sheet.textContent = style + approvalStyle
+        document.head.append(sheet)
+        return () => sheet.remove()
+      }, 'AGY activity styles')
+      const conversationT = ctx.locale.bind('conversation')
+      const publishPermission = ctx.uiSession.registerPendingInteraction(() => 0)
       const feeds = new WeakMap()
       const owned = new Set()
       function feedFor(binding) {
         let result = feeds.get(binding)
         if (!result) {
-          result = sessionFeed(binding.sessionId)
+          result = sessionFeed(binding.sessionId, publishPermission)
           feeds.set(binding, result)
           owned.add(result)
           binding.ctx.on('dispose', () => { owned.delete(result); result.dispose() })
@@ -678,7 +859,7 @@ window.__ModuleLoader__.load({
       })
       function inject(sessionId) {
         const binding = ctx.sessions.binding(sessionId)
-        return { feed: feedFor(binding) }
+        return { feed: feedFor(binding), conversationT }
       }
       function agyOnly(Component) {
         return function AgySeat(props) {
@@ -695,10 +876,14 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
         name: 'conversation.input.dock', id: 'agy-live', locale: NS, inject,
       }, agyOnly(LiveActivity)))
+      ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+        name: 'conversation.composer', priority: 1, locale: NS, inject,
+        select: ({ pendingInteraction }) => pendingInteraction?.source === NS ? pendingInteraction : null,
+      }, props => h(ApprovalComposer, { ...props, key: props.matched.key })))
       ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
         name: 'conversation.input.left', id: 'agy-mode', order: -100, locale: NS, inject,
       }, agyOnly(ModePicker)))
     }
-    return { inject: ['slots', 'sessions', 'locale'], apply }
+    return { inject: ['slots', 'sessions', 'locale', 'uiSession'], apply }
   },
 })
