@@ -41,18 +41,16 @@ export async function openWorkspace(t) {
   const { workspaceId } = created.value.workspace
   assert.ok(workspaceId)
   await page.reload()
-  const workspaceRow = page.locator('[data-row-key="workspace:' + workspaceId + '"]')
-  await workspaceRow.hover()
-  const [opening] = await Promise.all([
-    page.waitForResponse(res => res.url().endsWith('/api/session/create') &&
-      res.request().postDataJSON()?.payload.args.request.workspaceId === workspaceId),
-    workspaceRow.getByRole('button', { name: 'New session in ' + basename(workspace), exact: true }).click(),
-  ])
-  const { result } = await opening.json()
-  assert.ok(result.ok)
-  const region = page.locator('[data-conversation-session="' + result.value.sessionId + '"]')
+  await page.locator('[data-conversation-session] [contenteditable=true]:visible').first().waitFor()
+  const picker = page.getByRole('button', { name: 'Choose workspace' }).filter({ hasText: basename(workspace) })
+  if (!await picker.isVisible()) {
+    const workspaceRow = page.locator('[data-row-key="workspace:' + workspaceId + '"]')
+    await workspaceRow.hover()
+    await workspaceRow.getByRole('button', { name: 'New session in ' + basename(workspace), exact: true }).click()
+  }
+  await picker.waitFor()
+  const region = page.locator('[data-conversation-session]').filter({ has: picker })
   await region.locator('[contenteditable=true]:visible').waitFor()
-  await page.getByRole('button', { name: 'Choose workspace' }).filter({ hasText: basename(workspace) }).waitFor()
   return { page, workspace, composer: page.locator('[contenteditable=true]:visible').last() }
 }
 

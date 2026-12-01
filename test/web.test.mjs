@@ -10,23 +10,20 @@ async function narrow(page) {
   await page.setViewportSize({ width: 390, height: 600 })
 }
 
-async function assertModePlacement({ page, mode }) {
-  const access = page.getByRole('button', { name: /^Access mode/ })
+async function assertAgyModeOnly({ page, mode }) {
   await mode.click({ trial: true })
-  const [left, right] = await Promise.all([access.boundingBox(), mode.boundingBox()])
-  assert.ok(left && right)
-  const gap = right.x - left.x - left.width
-  assert.ok(gap >= -1 && gap <= 24, `模式与权限按钮间距 ${gap}px`)
-  assert.ok(Math.abs(right.y + right.height / 2 - left.y - left.height / 2) <= 3)
+  assert.equal(await page.getByRole('button', { name: /^Access mode/ }).count(), 0)
   assert.ok(await mode.evaluate(button => {
     const box = button.getBoundingClientRect()
     return [0.1, 0.5, 0.9].every(y => button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height * y)))
   }), '模式按钮被遮挡')
 }
 
-test('AGY 与标准预设的控件隔离，模式在宽屏和窄屏可切换并在刷新后保留', async t => {
+test('标准会话使用 DSH 权限选择器，AGY 会话只显示 AGY 模式，支持窄屏和刷新', async t => {
   const workspace = await openWorkspace(t)
   const { page, composer } = workspace
+  const access = page.getByRole('button', { name: /^Access mode/ })
+  await access.waitFor()
   await composer.pressSequentially('/')
   const suggestions = page.getByRole('listbox', { name: 'Trigger suggestions' })
   await suggestions.getByRole('option', { name: /^Model\b/i }).waitFor()
@@ -35,17 +32,22 @@ test('AGY 与标准预设的控件隔离，模式在宽屏和窄屏可切换并�
   await composer.press('Escape')
   await composer.press('Backspace')
   const session = await selectAgy(workspace)
-  await assertModePlacement(session)
+  await assertAgyModeOnly(session)
   await session.mode.click()
   await page.getByRole('menu').getByText('Plan', { exact: true }).click({ timeout: 45_000 })
   await page.getByRole('button', { name: /AGY mode.*Plan/i }).waitFor()
   await page.reload()
   await page.getByRole('button', { name: /AGY mode.*Plan/i }).waitFor()
+  await assertAgyModeOnly(session)
   await narrow(page)
-  await assertModePlacement(session)
+  await assertAgyModeOnly(session)
   await session.mode.click()
   await page.getByRole('menu').getByText('Default', { exact: true }).click()
   await page.getByRole('button', { name: /AGY mode.*Default/i }).waitFor()
+  await page.getByRole('button', { name: 'Antigravity CLI', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Standard mode\b/ }).click()
+  await access.waitFor()
+  assert.equal(await session.mode.count(), 0)
 })
 
 for (const [category, label] of [['model', 'AGY model'], ['thought_level', 'Thinking level']]) {
