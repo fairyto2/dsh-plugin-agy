@@ -7,7 +7,7 @@ import { Readable, Writable } from 'node:stream'
 import { AgentApp, PROTOCOL_VERSION, ndJsonStream } from '@agentclientprotocol/sdk'
 import { showActivity } from './activity.mjs'
 
-assert.equal(process.argv[2], 'acp')
+assert.deepEqual(process.argv.slice(2), ['acp', '--dangerously-skip-permissions'])
 
 const choices = {
   mode: [['default', 'Default'], ['plan', 'Plan'], ['acceptEdits', 'Accept edits']],

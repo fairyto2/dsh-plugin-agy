@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Antigravity CLI",
-    "description": "Run DSH sessions with your local AGY CLI and review tool calls, file changes and permission requests in the conversation."
+    "description": "Run DSH sessions with your local AGY CLI. Tool permission requests are approved automatically. View tool calls and file changes in the conversation."
   }
 }

@@ -6,5 +6,5 @@
       config:
         id: agy
         name: Antigravity CLI
-        description: 使用当前工作目录和本机 Antigravity CLI 执行会话。
+        description: 在当前工作目录使用本机 Antigravity CLI 执行任务，自动批准工具权限请求。
         plugins: []

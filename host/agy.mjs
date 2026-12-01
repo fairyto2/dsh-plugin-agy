@@ -113,7 +113,7 @@ export class AgyBridge {
   async #connect() {
     const env = await configureSystemProxy(agentEnvironment())
     if (this.#ended) throw new Error('AGY 连接已关闭')
-    const child = spawn(this.command, ['acp'], {
+    const child = spawn(this.command, ['acp', '--dangerously-skip-permissions'], {
       cwd: this.cwd, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     })
     this.#child = child

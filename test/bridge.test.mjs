@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { AgyBridge } from '../host/agy.mjs'
 
-test('与测试模型进程协商 ACP 能力，并释放进程', async () => {
+test('使用自动批准工具请求的参数启动 ACP 进程，完成握手并释放进程', async () => {
   const bridge = new AgyBridge({ cwd: process.cwd(), command: resolve('test/support/agy') })
   try {
     const info = await bridge.initialize()

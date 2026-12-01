@@ -1,6 +1,6 @@
 # Antigravity CLI for DeepSeek Harness
 
-`dsh-plugin-agy` 为 DeepSeek Harness Desktop 和 Web 增加 **Antigravity CLI** 会话预设。新建会话时选定工作目录，即可在 DSH 中使用本机已登录的 AGY 处理任务、查看文件差异并审批工具操作。插件通过 Agent Client Protocol（ACP）连接 `agy acp`。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)
+`dsh-plugin-agy` 为 DeepSeek Harness Desktop 和 Web 增加 **Antigravity CLI** 会话预设。插件默认使用 `agy acp --dangerously-skip-permissions` 启动本机 AGY，自动批准工具权限请求。已保存的会话在新的 AGY 进程中恢复时也使用该参数。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)
 
 ## 运行环境
 
@@ -48,12 +48,12 @@ dsh web
 ## 使用
 
 1. 点击 **新建会话** 并选择工作目录。打开工作区名称右侧的会话预设菜单，选择 **Antigravity CLI**。
-2. 在输入框中发送任务。工具执行状态和文件差异显示在对话中。遇到权限请求时，选择 AGY 提供的审批选项。
+2. 在输入框中发送任务。工具执行状态和文件差异显示在对话中。
 3. 稍后从 DSH 侧栏重新打开该会话，即可继续原来的 AGY 对话。
 
 | 操作 | 在 DSH 中的位置 |
 | --- | --- |
-| 切换执行模式 | 点击输入框左下角的当前模式（例如 `Auto`）。模式选项和工具审批请求由 AGY 提供 |
+| 切换执行模式 | 点击输入框左下角的当前模式（例如 `Auto`）。模式选项由 AGY 提供 |
 | 切换模型或思考级别 | 点击输入框右下角的 AGY 模型名称。可选项来自当前 AGY 会话 |
 | 执行快捷命令 | 在输入框开头键入 `/`，在 **AGY CLI** 分组筛选命令，例如 `/compact`，选中后填写所需参数并按回车发送 |
 | 发送图片 | 添加图片并输入问题。如果 DSH 的默认模型仅支持文本，可选用 `/agy-image` 发送首条图片消息 |
