@@ -2,8 +2,10 @@ window.__ModuleLoader__.load({
   id: 'dsh-plugin-agy',
   factory(require) {
     const React = require('react')
+    const { defineStore } = require('@deepseek-ai/dsh-client-store')
     const {
-      Button, DiffBlock, DisclosureRow, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
+      Button, DiffBlock, DisclosureRow, IconApiOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular,
+      IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular,
       IconEditOutlineRegular, IconGlobeOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
       MarkdownText, Menu, StateDot, Tag, TerminalBlock, TextShimmer, diffTotals,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -14,7 +16,7 @@ window.__ModuleLoader__.load({
         connecting: '正在读取 AGY 会话…', retry: '重新连接', mode: 'AGY 模式', plan: '任务计划',
         noModes: '当前 AGY 会话没有提供可选模式。',
         allow: '权限请求', waitingApproval: '等待审批', approvalDetails: '审批详情',
-        answer: '提交回答', decline: '拒绝回答', cancel: '取消', select: '请选择',
+        answer: '提交回答', decline: '拒绝回答', cancel: '取消',
         copy: '复制', copied: '已复制', wrap: '自动换行', unwrap: '关闭换行', code: '代码',
         expand: '展开其余行', collapse: '收起', footnotes: '脚注', detail: '详细信息',
         pending: '待处理', in_progress: '执行中', completed: '已完成', failed: '失败',
@@ -28,7 +30,7 @@ window.__ModuleLoader__.load({
         connecting: 'Loading AGY session…', retry: 'Reconnect', mode: 'AGY mode', plan: 'Plan',
         noModes: 'This AGY session offers no mode choices.',
         allow: 'Permission request', waitingApproval: 'Waiting for approval', approvalDetails: 'Approval details',
-        answer: 'Submit', decline: 'Decline', cancel: 'Cancel', select: 'Select',
+        answer: 'Submit', decline: 'Decline', cancel: 'Cancel',
         copy: 'Copy', copied: 'Copied', wrap: 'Wrap lines', unwrap: 'Disable wrapping', code: 'Code',
         expand: 'Show remaining lines', collapse: 'Collapse', footnotes: 'Footnotes', detail: 'Details',
         pending: 'Pending', in_progress: 'In progress', completed: 'Completed', failed: 'Failed',
@@ -73,13 +75,11 @@ window.__ModuleLoader__.load({
       .agy-mode-chevron{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption);transition:transform .12s}
       .agy-mode-trigger[aria-expanded="true"] .agy-mode-chevron{transform:rotate(180deg)}
       .agy-panel summary,.agy-card>summary{cursor:pointer;font-weight:550}
-      .agy-panel label{display:grid;gap:4px;margin:7px 0}
-      .agy-panel select,.agy-panel input{font:inherit;color:inherit;background:var(--color-background,Canvas);border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:5px;max-width:100%;padding:4px 7px}
-      .agy-request button,.agy-panel>[role=alert] button,.agy-card button{font:inherit;color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:6px;padding:3px 9px;background:transparent;cursor:pointer}
-      .agy-panel button:disabled{opacity:.55;cursor:default}.agy-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-      .agy-card,.agy-request{border-inline-start:2px solid color-mix(in srgb,currentColor 28%,transparent);margin:8px 0;padding:4px 0 4px 12px}
+      .agy-panel>[role=alert] button,.agy-card button{font:inherit;color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:6px;padding:3px 9px;background:transparent;cursor:pointer}
+      .agy-panel button:disabled{opacity:.55;cursor:default}
+      .agy-card{border-inline-start:2px solid color-mix(in srgb,currentColor 28%,transparent);margin:8px 0;padding:4px 0 4px 12px}
       .agy-card pre{overflow:auto;max-height:300px;white-space:pre-wrap;tab-size:4}.agy-card img{max-width:100%;max-height:48vh;object-fit:contain}
-      .agy-status{opacity:.76;font-size:.9em}.agy-request fieldset{border:0;margin:0;padding:0}.agy-request legend{font-weight:600}
+      .agy-status{opacity:.76;font-size:.9em}
       .agy-panel [role=alert]{color:var(--color-danger,#bc5349);white-space:pre-wrap}.agy-card audio{max-width:100%}
     `
 
@@ -97,24 +97,24 @@ window.__ModuleLoader__.load({
     }
 
     // 一个 DSH 会话的多个轮次共用长轮询，最后一个视图卸载时终止请求。
-    function sessionFeed(id, publishPermission) {
+    function sessionFeed(id, publishInteraction) {
       const listeners = new Set()
       let snapshot = { data: null, error: null, expanded: false, ready: false, connecting: false }
       let opening
       let controller
       let generation = 0
-      let permissionId
-      let removePermission
+      let requestId
+      let removeInteraction
       const query = '?' + new URLSearchParams({ sessionId: id })
       function publish(value) {
         snapshot = { ...snapshot, ...value }
-        const permission = snapshot.data?.pending.find(item => item.kind === 'permission')
-        if (permission?.id !== permissionId) {
-          removePermission?.()
-          permissionId = permission?.id
-          removePermission = permission && publishPermission({
-            sessionId: id, key: 'agy-permission:' + id + ':' + permission.id,
-            kind: 'approval', source: NS, requestId: permission.id,
+        const pending = snapshot.data?.pending[0]
+        if (pending?.id !== requestId) {
+          removeInteraction?.()
+          requestId = pending?.id
+          removeInteraction = pending && publishInteraction({
+            sessionId: id, key: 'agy-' + pending.kind + ':' + id + ':' + pending.id,
+            kind: pending.kind === 'permission' ? 'approval' : 'question', source: NS, requestId,
           }, async () => {})
         }
         for (const notify of listeners) notify()
@@ -191,7 +191,7 @@ window.__ModuleLoader__.load({
         dispose() {
           generation++
           controller?.abort()
-          removePermission?.()
+          removeInteraction?.()
         },
         control(action) {
           return request('control', {
@@ -405,36 +405,249 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function optionsOf(schema) {
-      return schema.oneOf || schema.anyOf || schema.enum?.map((value, i) => ({
-        const: value, title: schema.enumNames?.[i] || value,
+    const questionStyle = `
+      .agy-question-frame{display:flex;justify-content:center;padding:6px calc(var(--dsh-composer-side-clearance) + 16px) 10px}
+      .agy-question{box-sizing:border-box;display:flex;flex-direction:column;width:100%;max-width:var(--dsh-chat-content-width);max-height:min(60vh,520px);min-width:0;margin:0;padding:0 0 10px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major);border-radius:var(--dsw-radius-xl);box-shadow:var(--dsw-elevation-panel);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin);overflow:hidden}
+      .agy-question-header,.agy-question-footer,.agy-question-nav,.agy-question-actions{display:flex;align-items:center;gap:6px}
+      .agy-question-header,.agy-question-footer{flex:none;justify-content:space-between}
+      .agy-question-header{align-items:flex-start;gap:16px;padding:20px 16px 0 24px}
+      .agy-question-header .agy-question-nav{flex:none;gap:4px}
+      .agy-question-heading{min-width:0;max-height:min(18vh,110px);overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere}.agy-question-heading h2{margin:0;font-size:16px;font-weight:500;line-height:22px}
+      .agy-question-caption,.agy-question-description{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:18px}
+      .agy-question-heading .agy-question-caption{margin-bottom:5px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+      .agy-question-icon,.agy-question-choice{font:inherit;color:inherit;cursor:pointer;background:transparent;border:0}
+      .agy-question-icon{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border-radius:50%;color:var(--dsw-alias-label-tertiary)}
+      .agy-question :is(.agy-question-icon,.agy-question-choice):hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+      .agy-question :is(.agy-question-icon,.agy-question-choice):focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+      .agy-question :is(.agy-question-icon,.agy-question-choice):disabled{cursor:default;opacity:.48}
+      .agy-question-body{flex:1 1 auto;min-height:0;margin-top:8px;padding:4px 12px;overflow-y:auto;overscroll-behavior:contain;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+      .agy-question-description{margin:4px 8px 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+      .agy-question-choice,.agy-question-other{display:flex;align-items:flex-start;box-sizing:border-box;gap:8px;width:100%;min-height:40px;padding:8px 12px 8px 8px;border:1px solid transparent;border-radius:var(--dsw-radius-md);text-align:start}
+      .agy-question-choice[role=radio][aria-checked=true],.agy-question-other:focus-within,.agy-question-other:has(textarea:not(:placeholder-shown)){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
+      .agy-question-marker{box-sizing:border-box;display:inline-grid;place-items:center;flex:0 0 20px;height:20px;margin-top:2px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}
+      [role=checkbox]>.agy-question-marker{background:transparent}
+      [role=checkbox]>.agy-question-marker:before{content:'';grid-area:1/1;width:14px;height:14px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs)}
+      [role=checkbox][aria-checked=true]>.agy-question-marker:before{background:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-primary)}
+      .agy-question-marker>svg{grid-area:1/1}[role=checkbox]>.agy-question-marker>svg{color:var(--dsw-alias-label-primary-foreground)}
+      .agy-question-choice-copy{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;overflow-wrap:anywhere;font-size:14px;font-weight:500;line-height:24px}
+      .agy-question-choice-copy small{color:var(--dsw-alias-label-tertiary);font:inherit;font-weight:400}
+      .agy-question-answer{box-sizing:border-box;width:100%;min-width:0;padding:8px 12px;color:inherit;background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg);font:inherit;font-size:14px;line-height:24px}
+      textarea.agy-question-answer{field-sizing:content;resize:none;min-height:64px;max-height:144px}
+      .agy-question-other .agy-question-answer{flex:1;border:0;padding:0;outline:none;background:transparent;min-height:24px}
+      .agy-question-footer{flex-wrap:wrap;column-gap:12px;row-gap:4px;margin-top:12px;padding:0 10px 0 18px}
+      .agy-question-progress{white-space:nowrap;word-spacing:-2px;padding:0 4px;font-size:14px;font-weight:500;line-height:24px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+      .agy-question-actions{margin-inline-start:auto;flex-wrap:wrap;gap:12px;justify-content:flex-end}
+      .agy-question-error{flex:1 1 100%;margin:2px 0;color:var(--dsw-alias-state-error-primary);font-size:13px}
+      @media(max-width:720px){.agy-question-header{padding:10px 12px 0 18px}.agy-question-heading h2{font-size:15px;line-height:21px}.agy-question-body{padding:4px 8px}.agy-question-choice,.agy-question-other{padding:8px 6px}.agy-question-footer{align-items:flex-end;padding:0 10px}}
+      @media(max-width:480px){.agy-question-frame{padding-inline:8px}.agy-question-actions{gap:6px}}
+    `
+
+    function optionsOf(field) {
+      if (field.type === 'boolean') return [true, false].map(value => ({ const: value, title: String(value) }))
+      const choices = field.items || field
+      return choices.oneOf || choices.anyOf || choices.enum?.map((value, i) => ({
+        const: value, title: choices.enumNames?.[i] ?? value,
       }))
     }
 
-    function Field({ name, schema, required, t }) {
-      const base = { name, required, defaultValue: schema.default ?? '' }
-      const choices = optionsOf(schema.items || schema)
-      let input
-      if (choices) {
-        const multiple = schema.type === 'array'
-        input = h('select', { ...base, multiple, defaultValue: schema.default ?? (multiple ? [] : '') },
-          !multiple && h('option', { value: '' }, t('select')),
-          choices.map(option => h('option', { key: option.const, value: option.const }, option.title)))
-      } else if (schema.type === 'boolean') {
-        input = h('select', { ...base, defaultValue: schema.default == null ? '' : String(schema.default) },
-          h('option', { value: '' }, t('select')), h('option', { value: 'true' }, 'true'), h('option', { value: 'false' }, 'false'))
-      } else if (schema.type === 'string') {
-        input = h('input', { ...base, type: ({ email: 'email', uri: 'url', date: 'date' })[schema.format] || 'text',
-          minLength: schema.minLength, maxLength: schema.maxLength, pattern: schema.pattern,
-          placeholder: schema.format === 'date-time' ? 'YYYY-MM-DDTHH:mm:ssZ' : undefined })
-      } else if (schema.type === 'number' || schema.type === 'integer') {
-        input = h('input', { ...base, type: 'number', min: schema.minimum, max: schema.maximum,
-          step: schema.type === 'integer' ? 1 : 'any' })
-      } else {
-        input = h('span', null, t('unreadable'), ' (', schema.type, ')')
+    function questionPages(schema) {
+      const fields = Object.entries(schema?.properties || {}).map(([name, field]) => ({
+        name, field, title: field.title || name, choices: optionsOf(field), required: schema.required?.includes(name) === true,
+      }))
+      const companions = new Map()
+      const prefix = 'Optional free-form answer to: '
+      for (const item of fields) {
+        if (item.field.type !== 'string' || item.choices || item.field.title !== 'Other' || !item.field.description?.startsWith(prefix)) continue
+        const prompt = item.field.description.slice(prefix.length)
+        const matches = fields.filter(question => question.choices && (question.title === prompt || question.field.description === prompt))
+        if (matches.length === 1) {
+          const target = matches[0]
+          const group = companions.get(target) || []
+          group.push(item)
+          companions.set(target, group)
+        }
       }
-      return h('label', null, h('span', null, schema.title || name, required ? ' *' : ''), input,
-        schema.description && h('small', null, schema.description))
+      const merged = new Set()
+      for (const [question, items] of companions) {
+        if (items.length !== 1) continue
+        question.other = items[0]
+        merged.add(items[0])
+      }
+      return fields.filter(item => !merged.has(item))
+    }
+
+    function QuestionAnswer({ item, value, change, disabled, questionT, other }) {
+      const { name, field, title, required } = item
+      const attributes = { className: 'agy-question-answer', name, 'aria-label': title, required, disabled,
+        value: value ?? '', onChange: event => change(event.currentTarget.value) }
+      if (field.type === 'number' || field.type === 'integer') return h('input', {
+        ...attributes, type: 'number', min: field.minimum, max: field.maximum, step: 'any',
+      })
+      const type = { email: 'email', uri: 'url', date: 'date', 'date-time': 'text' }[field.format]
+      if (type) return h('input', { ...attributes, type, placeholder: field.format === 'date-time' ? 'YYYY-MM-DDTHH:mm:ssZ' : undefined })
+      const area = h('textarea', { ...attributes, rows: 1, placeholder: questionT('custom.placeholder') })
+      return other ? h('label', { className: 'agy-question-other' },
+        h('span', { className: 'agy-question-marker', 'aria-hidden': true }, h(IconEditOutlineRegular, { size: 14 })), area) : area
+    }
+
+    function questionError(item, value, input, t, questionT) {
+      const { field, required, choices } = item
+      const incomplete = questionT('error.incomplete')
+      if (value == null) return required ? incomplete : null
+      if (input?.validity.badInput) return input.validationMessage
+      if (value === '' && !choices) return required ? incomplete : null
+      if (field.type === 'array') {
+        if (!Array.isArray(value) || !choices) return t('unreadable')
+        if (value.length < (field.minItems ?? 0) || value.length > (field.maxItems ?? Infinity)) return t('required')
+        return value.some(entry => !choices.some(option => option.const === entry)) ? incomplete : null
+      }
+      if (choices && !choices.some(option => option.const === value)) return incomplete
+      if (input && !input.validity.valid) return input.validationMessage
+      if (field.type === 'number' || field.type === 'integer') {
+        const number = Number(value)
+        return !Number.isFinite(number) || (field.type === 'integer' && !Number.isInteger(number)) ||
+          number < (field.minimum ?? -Infinity) || number > (field.maximum ?? Infinity) ? incomplete : null
+      }
+      if (field.type === 'string') {
+        const length = [...value].length
+        if (length < (field.minLength ?? 0) || length > (field.maxLength ?? Infinity) ||
+          (field.pattern && !new RegExp(field.pattern, 'u').test(value))) return incomplete
+        if (field.format === 'date-time') {
+          const calendar = document.createElement('input')
+          calendar.type = 'datetime-local'
+          calendar.value = value.slice(0, 19).toUpperCase()
+          if (!calendar.value || !/(?:[Zz]|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(Date.parse(value))) return incomplete
+        }
+      }
+      return null
+    }
+
+    function QuestionForm({ pending, disabled, respond, t, questionT, useStore, actions }) {
+      const schema = pending.params.requestedSchema
+      const pages = React.useMemo(() => questionPages(schema), [schema])
+      const draft = useStore(state => state.draft?.requestId === pending.id ? state.draft : undefined)
+      const defaults = React.useMemo(() => Object.fromEntries(Object.entries(schema?.properties || {})
+        .filter(([, field]) => field.default != null).map(([name, field]) => [name, field.default])), [schema])
+      const values = draft?.values ?? defaults
+      const index = draft?.index ?? 0
+      const [collapsed, setCollapsed] = React.useState(false)
+      const [error, setError] = React.useState(null)
+      const frame = React.useRef(null)
+      const current = pages[index]
+      const pageId = React.useId()
+      const last = index === pages.length - 1
+      const title = current?.title || pending.params.message
+      const valueOf = (answers, name) => Object.hasOwn(answers, name) ? answers[name] : undefined
+      function navigate(next, answers = values) {
+        actions.save(pending.id, next, answers)
+        setError(null)
+      }
+      function update(name, value) {
+        navigate(index, { ...values, [name]: value })
+      }
+      function validate(page, answers) {
+        for (const item of [page, page.other].filter(Boolean)) {
+          const value = valueOf(answers, item.name)
+          const input = frame.current.querySelector('[name="' + CSS.escape(item.name) + '"]')
+          const message = questionError(item, value, input, t, questionT)
+          if (message) {
+            actions.save(pending.id, pages.indexOf(page), answers)
+            setError(message)
+            return false
+          }
+        }
+        return true
+      }
+      function advance(answers, submit) {
+        if (!submit) {
+          if (validate(current, answers)) navigate(index + 1, answers)
+          return
+        }
+        const content = Object.create(null)
+        for (const page of pages) {
+          if (!validate(page, answers)) return
+          for (const item of [page, page.other].filter(Boolean)) {
+            const value = valueOf(answers, item.name)
+            if (value == null || (value === '' && !item.choices)) continue
+            content[item.name] = ['number', 'integer'].includes(item.field.type) ? Number(value) : value
+          }
+        }
+        respond({ action: 'accept', content })
+      }
+      function choose(item, option) {
+        const answer = valueOf(values, item.name)
+        const selected = Array.isArray(answer) ? answer : []
+        const multiple = item.field.type === 'array'
+        const choice = multiple ? (selected.includes(option.const) ? selected.filter(value => value !== option.const) : [...selected, option.const]) : option.const
+        const answers = { ...values, [item.name]: choice }
+        if (multiple && !item.required && choice.length === 0) delete answers[item.name]
+        if (!multiple && !last) advance(answers, false)
+        else navigate(index, answers)
+      }
+      function skip() {
+        const next = { ...values }
+        delete next[current.name]
+        if (current.other) delete next[current.other.name]
+        navigate(index, next)
+        advance(next, last)
+      }
+      function icon(Icon, label, click, unavailable, props) {
+        return h('button', { type: 'button', className: 'agy-question-icon', 'aria-label': label, title: label,
+          disabled: disabled || unavailable, onClick: click, ...props }, h(Icon, { size: 16, 'aria-hidden': true }))
+      }
+      function renderField(item) {
+        const value = valueOf(values, item.name)
+        const multiple = item.field.type === 'array'
+        if (!item.choices && item.field.type === 'array') return h('p', null, t('unreadable'))
+        if (!item.choices && !['string', 'integer', 'number'].includes(item.field.type)) return h('p', null, t('unreadable'))
+        if (!item.choices) return h(QuestionAnswer, { item, value, disabled, questionT, change: next => update(item.name, next) })
+        return h('div', { role: multiple ? 'group' : 'radiogroup', 'aria-label': item.title },
+          item.choices.map((option, i) => {
+            const checked = multiple ? value?.includes(option.const) === true : value === option.const
+            return h('button', { key: option.const, type: 'button', className: 'agy-question-choice', disabled,
+              role: multiple ? 'checkbox' : 'radio', 'aria-checked': checked, 'aria-label': option.title,
+              onClick: () => choose(item, option) },
+              h('span', { className: 'agy-question-marker', 'aria-hidden': true }, multiple
+                ? checked && h(IconCheckOutlineRegular, { size: 12 }) : i + 1),
+              h('span', { className: 'agy-question-choice-copy' }, option.title, option.description && h('small', null, option.description)))
+          }))
+      }
+      function keydown(event) {
+        if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+          event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (!event.target.matches('textarea, input')) return
+        event.preventDefault()
+        advance(values, last)
+      }
+      const caption = pending.params.message
+      const showCaption = caption && caption !== title && !/^The agent has \d+ questions?\.?$/i.test(caption.trim())
+      return h('div', { className: 'agy-question-frame', ref: frame }, h('form', { className: 'agy-question', noValidate: true,
+        'data-question-key': pending.id, 'aria-labelledby': pageId, 'aria-busy': disabled,
+        onKeyDown: keydown, onSubmit: event => { event.preventDefault(); if (!disabled) advance(values, last || !current) } },
+      h('header', { className: 'agy-question-header' },
+        h('div', { className: 'agy-question-heading' }, showCaption && h('div', { className: 'agy-question-caption' }, caption),
+          h('h2', { id: pageId }, title)),
+        h('div', { className: 'agy-question-nav' },
+          icon(collapsed ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, questionT(collapsed ? 'nav.maximize' : 'nav.minimize'),
+            () => setCollapsed(!collapsed), false, { 'aria-expanded': !collapsed }),
+          icon(IconCloseOutlineRegular, questionT('nav.cancel'), () => respond({ action: 'cancel' })))),
+      h('div', { className: 'agy-question-body', 'data-question-scroll': '', hidden: collapsed },
+        schema?.description && schema.description !== caption && h('p', { className: 'agy-question-description' }, schema.description),
+        pages.map((page, i) => h('div', { key: page.name, hidden: index !== i },
+          page.field.description && page.field.description !== page.title && h('p', { className: 'agy-question-description' }, page.field.description),
+          renderField(page),
+          page.other && h(QuestionAnswer, { item: page.other, other: true, disabled, questionT, value: valueOf(values, page.other.name),
+            change: next => update(page.other.name, next) })))),
+      !collapsed && h('footer', { className: 'agy-question-footer' },
+        current && h('div', { className: 'agy-question-nav' },
+          icon(IconChevronLeftOutlineRegular, questionT('nav.prev'), () => navigate(index - 1), index === 0),
+          h('span', { className: 'agy-question-progress' }, (index + 1) + ' / ' + pages.length),
+          icon(IconChevronRightOutlineRegular, questionT('nav.next'), () => navigate(index + 1), last)),
+        h('div', { className: 'agy-question-actions' },
+          h(Button, { type: 'button', variant: 'outline', disabled, onClick: () => respond({ action: 'decline' }) }, t('decline')),
+          current && !current.required && !current.other?.required && h(Button, { type: 'button', variant: 'outline', disabled, onClick: skip }, questionT('action.skip')),
+          schema && h(Button, { type: 'submit', variant: 'primary', disabled }, last || !current ? t('answer') : questionT('action.next'))),
+        error && h('div', { className: 'agy-question-error', role: 'alert' }, error))))
     }
 
     const approvalStyle = `
@@ -450,26 +663,21 @@ window.__ModuleLoader__.load({
       @media (hover:hover){.agy-approval-reject:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);border-color:transparent;--dsh-button-outline-color:transparent}}
     `
 
-    function PermissionRequest({ pending, busy, respond, expanded, t, conversationT, openFile }) {
-      const [answered, setAnswered] = React.useState(false)
-      const { toolCall, options } = pending.params
+    function PermissionRequest({ pending, history, disabled, respond, expanded, t, conversationT, openFile }) {
+      const { toolCall: call, options } = pending.params
+      const recorded = history.findLast(({ update }) => update.toolCallId === call.toolCallId)?.update
+      const toolCall = { ...recorded, ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }
       const primary = options.find(option => option.kind === 'allow_once')
       const command = toolCall.rawInput?.CommandLine
       const paths = toolCall.locations?.map(({ path, line }) => path + (line != null ? ':' + line : ''))
       const subject = command || (paths?.length ? paths.join('\n') : toolCall.rawInput?.Path)
       const title = toolCall.title || toolCall.kind || toolCall.toolCallId
       const hasDetails = toolCall.content?.length || toolCall.rawInput != null || toolCall.rawOutput != null
-      const disabled = busy || answered
-      async function answer(outcome) {
-        if (disabled) return
-        setAnswered(true)
-        if (!await respond({ outcome })) setAnswered(false)
-      }
       function renderOption(option) {
         return h(Button, {
           key: option.optionId, type: 'button', variant: option === primary ? 'primary' : 'outline',
           className: option.kind.startsWith('reject_') ? 'agy-approval-reject' : undefined, disabled,
-          onClick: () => answer({ outcome: 'selected', optionId: option.optionId }),
+          onClick: () => respond({ outcome: { outcome: 'selected', optionId: option.optionId } }),
         }, option.name)
       }
       return h('div', { className: 'agy-approval-root', 'data-approval-key': pending.id, 'aria-busy': disabled },
@@ -481,94 +689,50 @@ window.__ModuleLoader__.load({
             Boolean(hasDetails) && h('details', { className: 'agy-approval-details', open: expanded },
               h('summary', null, t('detail')), h(ToolBody, { tool: toolCall, t, openFile, conversationT }))),
           h('div', { className: 'agy-approval-actions' },
-            h(Button, { type: 'button', variant: 'outline', disabled, onClick: () => answer({ outcome: 'cancelled' }) }, t('cancel')),
+            h(Button, { type: 'button', variant: 'outline', disabled, onClick: () => respond({ outcome: { outcome: 'cancelled' } }) }, t('cancel')),
             options.filter(option => option !== primary).map(renderOption), primary && renderOption(primary))))
     }
 
-    function InputRequest({ pending, busy, act, expanded, t, conversationT, openFile }) {
-      const { params, kind, id } = pending
-      const respond = result => act({ type: 'respond', id, result })
-      if (kind === 'permission') return h(PermissionRequest, { key: id, pending, busy, respond, expanded, t, conversationT, openFile })
-      const schema = params.requestedSchema
-      if (!schema) return h('section', { className: 'agy-request' }, params.message,
-        h('button', { type: 'button', disabled: busy, onClick: () => respond({ action: 'decline' }) }, t('decline')))
-      function submit(event) {
-        event.preventDefault()
-        const form = event.currentTarget
-        const fields = new FormData(form)
-        const content = Object.create(null)
-        for (const [name, field] of Object.entries(schema.properties || {})) {
-          if (field.type === 'array') {
-            const values = fields.getAll(name)
-            if (values.length < (field.minItems || 0) || values.length > (field.maxItems ?? Infinity)) {
-              const input = form.elements.namedItem(name)
-              input.setCustomValidity(t('required'))
-              input.reportValidity()
-              return
-            }
-            if (values.length || schema.required?.includes(name)) content[name] = values
-          } else {
-            const value = fields.get(name)
-            if (value == null || value === '') continue
-            content[name] = field.type === 'boolean' ? value === 'true'
-              : field.type === 'integer' || field.type === 'number' ? Number(value) : value
-          }
-        }
-        respond({ action: 'accept', content })
-      }
-      return h('form', { className: 'agy-request', onSubmit: submit,
-        onInput: event => event.target.setCustomValidity?.('') },
-        h('fieldset', { disabled: busy }, h('legend', null, params.message),
-          Object.entries(schema.properties || {}).map(([name, field]) => h(Field, {
-            key: name, name, schema: field, required: schema.required?.includes(name), t,
-          })),
-          h('div', { className: 'agy-actions' }, h('button', { type: 'submit' }, t('answer')),
-            h('button', { type: 'button', onClick: () => respond({ action: 'decline' }) }, t('decline')),
-            h('button', { type: 'button', onClick: () => respond({ action: 'cancel' }) }, t('cancel')))))
-    }
-
-    function useOperation() {
+    function InteractionComposer({ feed, matched, t, conversationT, questionT, useStore, actions }) {
+      const { data, expanded, error } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
       const [busy, setBusy] = React.useState(false)
       const [failure, setFailure] = React.useState(null)
       const submitting = React.useRef(false)
-      async function perform(operation) {
-        if (submitting.current) return false
+      const pending = data?.pending.find(request => request.id === matched.requestId)
+      React.useEffect(() => () => {
+        const snapshot = feed.getSnapshot().data
+        if (snapshot && !snapshot.pending.some(request => request.id === matched.requestId)) actions.clear(matched.requestId)
+      }, [feed, matched.requestId, actions])
+      if (!pending) return null
+      async function respond(result) {
+        if (submitting.current) return
         submitting.current = true
         setBusy(true)
         setFailure(null)
-        try { await operation(); return true }
-        catch (cause) { setFailure(cause.message); return false }
-        finally { submitting.current = false; setBusy(false) }
+        try {
+          await feed.control({ type: 'respond', id: pending.id, result })
+          actions.clear(pending.id)
+        } catch (cause) {
+          submitting.current = false
+          setBusy(false)
+          setFailure(cause.message)
+        }
       }
-      return { busy, failure, perform }
-    }
-
-    function ApprovalComposer({ feed, matched, t, conversationT }) {
-      const { data, expanded, error } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
-      const { busy, failure, perform } = useOperation()
-      const item = data?.pending.find(request => request.id === matched.requestId)
-      if (!item) return null
-      const call = item.params.toolCall
-      const recorded = data.history.findLast(({ update }) => update.toolCallId === call.toolCallId)?.update
-      const toolCall = { ...recorded, ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }
-      const pending = { ...item, params: { ...item.params, toolCall } }
       return h(React.Fragment, null,
-        h(InputRequest, { pending, t, conversationT, busy, expanded, act: action => perform(() => feed.control(action)) }),
+        pending.kind === 'permission'
+          ? h(PermissionRequest, { pending, history: data.history, disabled: busy, respond, expanded, t, conversationT })
+          : h(QuestionForm, { pending, disabled: busy, respond, t, questionT, useStore, actions }),
         (failure || error || data.error) && h('div', { role: 'alert' }, failure || error || data.error))
     }
 
     function LiveActivity({ feed, useSession, useProjection, t, conversationT }) {
-      const { data, expanded, error, connecting } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
+      const { data, error, connecting } = React.useSyncExternalStore(feed.subscribe, feed.getSnapshot)
       const running = useSession(state => state.running)
       const currentTurn = useProjection('turnOutline')?.at(-1)
-      const { busy, failure, perform } = useOperation()
       const problem = error || data?.error
-      if (!(running && currentTurn) && !data?.pending?.length && !failure && !problem) return null
+      if (!(running && currentTurn) && !problem) return null
       return h('div', { className: 'agy-panel agy-live' },
         running && currentTurn && h(TurnCards, { feed, turn: currentTurn, t, conversationT }),
-        data?.pending?.filter(item => item.kind !== 'permission').map(item => h(InputRequest, { key: item.id, pending: item, busy, expanded, t,
-          act: action => perform(() => feed.control(action)) })),
-        failure && h('div', { role: 'alert' }, failure),
         problem && h('div', { role: 'alert' }, problem, ' ',
           h('button', { type: 'button', disabled: connecting, onClick: () => feed.ensureOpen().catch(feed.reportError) }, t('retry'))))
     }
@@ -724,18 +888,26 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, copy), 'AGY dictionaries')
       ctx.effect(() => {
         const sheet = document.createElement('style')
-        sheet.textContent = style + approvalStyle
+        sheet.textContent = style + approvalStyle + questionStyle
         document.head.append(sheet)
         return () => sheet.remove()
       }, 'AGY activity styles')
       const conversationT = ctx.locale.bind('conversation')
-      const publishPermission = ctx.uiSession.registerPendingInteraction(() => 0)
+      const questionT = ctx.locale.bind('question')
+      const questionDrafts = defineStore({
+        init: () => ({ draft: null }), persist: 'agy.questions.v1',
+        actions: {
+          save(state, requestId, index, values) { state.draft = { requestId, index, values } },
+          clear(state, requestId) { if (state.draft?.requestId === requestId) state.draft = null },
+        },
+      })
+      const publishInteraction = ctx.uiSession.registerPendingInteraction(item => item.kind === 'question' ? 1 : 0)
       const feeds = new WeakMap()
       const owned = new Set()
       function feedFor(binding) {
         let result = feeds.get(binding)
         if (!result) {
-          result = sessionFeed(binding.sessionId, publishPermission)
+          result = sessionFeed(binding.sessionId, publishInteraction)
           feeds.set(binding, result)
           owned.add(result)
           binding.ctx.on('dispose', () => { owned.delete(result); result.dispose() })
@@ -878,9 +1050,9 @@ window.__ModuleLoader__.load({
         name: 'conversation.input.dock', id: 'agy-live', locale: NS, inject,
       }, agyOnly(LiveActivity)))
       ctx.slots.inject('conversation.composer', () => ctx.slots.register({
-        name: 'conversation.composer', priority: 1, locale: NS, inject,
+        name: 'conversation.composer', priority: 1, locale: NS, store: questionDrafts, inject,
         select: ({ pendingInteraction }) => pendingInteraction?.source === NS ? pendingInteraction : null,
-      }, props => h(ApprovalComposer, { ...props, key: props.matched.key })))
+      }, props => h(InteractionComposer, { ...props, questionT, key: props.matched.key })))
       ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
         name: 'conversation.input.left', id: 'agy-mode', order: -100, locale: NS, inject,
       }, agyOnly(ModePicker)))

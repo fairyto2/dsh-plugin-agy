@@ -59,17 +59,13 @@ export async function selectAgy(context) {
   await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
   await page.getByRole('menuitem', { name: /Antigravity CLI/ }).click()
   const mode = page.locator('.agy-mode-trigger:visible')
+  await page.getByRole('button', { name: 'AGY model · Mock Standard', exact: true }).waitFor()
   await mode.waitFor()
   const sessionId = await mode.evaluate(button => button.closest('[data-conversation-session]').dataset.conversationSession)
   const session = { ...context, sessionId, mode }
-  await page.locator('.agy-model-trigger').click()
-  const popup = page.locator('.agy-model-popup:visible')
-  await popup.getByRole('radio', { checked: true }).first().waitFor()
   const model = (await stateOf(session)).configOptions.find(option => option.category === 'model')
   assert.ok(model.options.flatMap(item => item.options ?? [item]).some(item => item.value === 'mock-standard'),
     'Web 测试需要使用 test/support/agy，检查 DSH 测试服务的 PATH')
-  await page.keyboard.press('Escape')
-  await popup.waitFor({ state: 'hidden' })
   return session
 }
 

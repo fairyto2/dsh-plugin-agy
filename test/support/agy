@@ -131,6 +131,44 @@ async function askForm(client) {
   return 'form: ' + (answer.action === 'accept' ? answer.content.choice : answer.action)
 }
 
+async function askQuestions(client, message, properties, required) {
+  const answer = await client.request('elicitation/create', {
+    sessionId: session.id, mode: 'form', message, requestedSchema: { type: 'object', properties, required },
+  })
+  return JSON.stringify(answer)
+}
+
+function askTypedForm(client) {
+  return askQuestions(client, 'Configure the report', {
+    quantity: { type: 'integer', title: 'Copies', minimum: 1, maximum: 5 },
+    ratio: { type: 'number', title: 'Scale', minimum: 0, maximum: 1 },
+    active: { type: 'boolean', title: 'Include appendix' },
+    formats: { type: 'array', title: 'File formats', minItems: 2, maxItems: 2,
+      items: { type: 'string', enum: ['CSV', 'JSON', 'PDF'] } },
+    contact: { type: 'string', title: 'Contact email', format: 'email' },
+  }, ['quantity', 'ratio', 'active', 'formats'])
+}
+
+function askReportQuestions(client) {
+  const audience = 'Who will read the report?'
+  const scope = 'Which sections should the first review cover?'
+  const delivery = 'How should we share the final report once all review notes have been addressed?'
+  const audienceChoices = ['Editorial team', 'Reviewers', 'Both groups']
+  const other = title => ({ type: 'string', title: 'Other', description: 'Optional free-form answer to: ' + title })
+  return askQuestions(client, 'Align the report outline', {
+    audience: { type: 'string', title: audience, enum: audienceChoices },
+    audience_notes: other(audience),
+    scope: { type: 'string', title: scope, oneOf: [
+      { const: 'summary', title: 'Executive summary' }, { const: 'details', title: 'Detailed findings' },
+    ] },
+    scope_notes: other(scope),
+    delivery: { type: 'string', title: delivery, oneOf: [
+      { const: 'email', title: 'Email a review copy to every contributor before sending the final report to the editorial team' },
+      { const: 'folder', title: 'Shared folder' },
+    ] },
+  }, ['audience', 'delivery'])
+}
+
 async function requestLayoutApproval(client) {
   for (let index = 1; index <= 50; index++) {
     const command = 'echo checkpoint-' + index
@@ -186,6 +224,10 @@ async function runPrompt({ params, client }) {
     reply = await shell(client, text === 'shell' ? 'pwd' : text.slice('shell '.length))
   } else if (text === 'form') {
     reply = await askForm(client)
+  } else if (text === 'typed-form') {
+    reply = await askTypedForm(client)
+  } else if (text === 'report-questions') {
+    reply = await askReportQuestions(client)
   } else if (text === 'activity') {
     await showActivity(update => notify(client, update), clientCapabilities)
     reply = 'Index review finished'

@@ -129,14 +129,153 @@ test('斜杠菜单同时提供 DSH 和 AGY 命令，选择并执行 /compact', a
   await finish(session)
 })
 
-test('AGY 交互表单将选中的值提交给 ACP 并显示回复', async t => {
+test('AGY 单项提问接替输入框，提交选项后恢复输入框并显示 ACP 回复', async t => {
   const session = await selectAgy(await openWorkspace(t))
   await send(session, 'form')
-  const form = session.page.locator('form.agy-request')
-  await form.getByRole('combobox', { name: /Color/ }).selectOption('green')
+  const form = session.page.locator('[data-question-key]')
+  await form.getByRole('radio', { name: 'green', exact: true }).click()
+  assert.equal(await session.composer.count(), 0)
+  assert.equal(await form.getByRole('radio', { name: 'green', exact: true }).getAttribute('aria-checked'), 'true')
   await form.getByRole('button', { name: 'Submit', exact: true }).click()
   await form.waitFor({ state: 'detached' })
-  assert.match(await finish(session), /form: green/)
+  await session.composer.waitFor()
+  assert.equal(await finish(session), 'form: green')
+})
+
+for (const [button, action] of [['Decline', 'decline'], ['Dismiss all questions', 'cancel']]) {
+  test('AGY 提问通过 ' + button + ' 结束并恢复输入框', async t => {
+    const session = await selectAgy(await openWorkspace(t))
+    await send(session, 'form')
+    const form = session.page.locator('[data-question-key]')
+    await form.getByRole('button', { name: button, exact: true }).click()
+    await form.waitFor({ state: 'detached' })
+    await session.composer.waitFor()
+    assert.equal(await finish(session), 'form: ' + action)
+    assert.deepEqual((await stateOf(session)).pending, [])
+  })
+}
+
+test('AGY 三道问题分别显示选项和对应的 Other 输入，返回前一题或折叠卡片会保留回答', async t => {
+  const session = await selectAgy(await openWorkspace(t))
+  const { page, composer } = session
+  await narrow(page)
+  await send(session, 'report-questions')
+  const form = page.locator('[data-question-key]')
+  const next = form.getByRole('button', { name: 'Next', exact: true })
+  const previous = form.getByRole('button', { name: 'Previous question', exact: true })
+  const other = form.getByRole('textbox', { name: 'Other', exact: true })
+  const audience = form.getByRole('radio', { name: 'Reviewers', exact: true })
+  await audience.waitFor()
+  assert.equal(await composer.count(), 0)
+  assert.ok(await form.getByText('1 / 3', { exact: true }).isVisible())
+  assert.equal(await form.getByRole('radio').count(), 3)
+  await other.fill('Include the regional editors')
+  await next.click()
+  await form.getByRole('alert').waitFor()
+  assert.ok(await audience.isVisible(), '必填单选题还需要选择一个声明的选项')
+  await audience.focus()
+  await audience.press('Enter')
+  await form.getByRole('radio', { name: 'Detailed findings', exact: true }).waitFor()
+  assert.equal(await form.getByRole('radio').count(), 2)
+  assert.equal(await other.inputValue(), '')
+  await other.fill('Review the appendix first')
+  const requestId = await form.getAttribute('data-question-key')
+  await page.reload()
+  await form.getByRole('radio', { name: 'Detailed findings', exact: true }).waitFor()
+  assert.equal(await form.getAttribute('data-question-key'), requestId)
+  assert.ok(await form.getByText('2 / 3', { exact: true }).isVisible())
+  assert.equal(await other.inputValue(), 'Review the appendix first')
+  await previous.click()
+  assert.equal(await audience.getAttribute('aria-checked'), 'true')
+  assert.equal(await other.inputValue(), 'Include the regional editors')
+  await next.click()
+  assert.equal(await other.inputValue(), 'Review the appendix first')
+  await next.click()
+  await form.getByRole('radio', { name: 'Shared folder', exact: true }).click()
+  assert.equal(await form.getByRole('radio').count(), 2)
+  assert.equal(await other.count(), 0)
+  assert.ok(await form.getByText('3 / 3', { exact: true }).isVisible())
+  const styles = await form.evaluate(card => {
+    // 在卡片的主题作用域内解析 DSH 变量，得到当前主题使用的实际 CSS 值。
+    const probe = document.createElement('span')
+    probe.style.cssText = 'display:none;border-radius:var(--dsw-radius-xl);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-panel)'
+    card.append(probe)
+    const properties = ['borderRadius', 'backgroundColor', 'boxShadow']
+    const expected = properties.map(key => getComputedStyle(probe)[key])
+    probe.remove()
+    return { expected, actual: properties.map(key => getComputedStyle(card)[key]) }
+  })
+  assert.notEqual(styles.expected[0], '0px')
+  assert.notEqual(styles.expected[1], 'rgba(0, 0, 0, 0)')
+  assert.notEqual(styles.expected[2], 'none')
+  assert.deepEqual(styles.actual, styles.expected, '问题卡片应使用宿主圆角、背景和面板阴影')
+  const fits = await form.evaluate(card => {
+    const visible = [card, ...card.querySelectorAll('h2,[data-question-scroll],[role=radio]')]
+      .filter(node => node.getClientRects().length)
+    return visible.every(node => node.scrollWidth <= node.clientWidth + 1 &&
+      node.getBoundingClientRect().left >= 0 && node.getBoundingClientRect().right <= document.documentElement.clientWidth + 1)
+  })
+  assert.ok(fits, '390px 视口内题干和选项应自动换行')
+  for (const text of [form.getByRole('heading'), form.getByText(/^Email a review copy/)]) {
+    const lines = await text.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getClientRects().length
+    })
+    assert.ok(lines > 1, '长题干和长选项应在窄屏显示为多行')
+  }
+  const submit = form.getByRole('button', { name: 'Submit', exact: true })
+  const rect = await submit.boundingBox()
+  assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= page.viewportSize().height,
+    '窄屏题干和选项换行时，底部提交按钮应保持可见')
+  await form.getByRole('button', { name: 'Collapse the question card', exact: true }).click()
+  await form.getByRole('button', { name: 'Expand the question card', exact: true }).click()
+  assert.equal(await form.getByRole('radio', { name: 'Shared folder', exact: true }).getAttribute('aria-checked'), 'true')
+  await submit.click()
+  await form.waitFor({ state: 'detached' })
+  await composer.waitFor()
+  assert.deepEqual(JSON.parse(await finish(session)), {
+    action: 'accept', content: { audience: 'Reviewers', audience_notes: 'Include the regional editors',
+      scope_notes: 'Review the appendix first', delivery: 'folder' },
+  })
+})
+
+test('AGY 提问按字段约束验证必填、数值及多选数量，提交原有 ACP 类型', async t => {
+  const session = await selectAgy(await openWorkspace(t))
+  await send(session, 'typed-form')
+  const form = session.page.locator('[data-question-key]')
+  const next = form.getByRole('button', { name: 'Next', exact: true })
+  const copies = form.getByRole('spinbutton', { name: 'Copies', exact: true })
+  await copies.waitFor()
+  async function cannotAdvance(field) {
+    if (await next.isEnabled()) await next.click()
+    await form.getByRole('alert').waitFor()
+    assert.ok(await field.isVisible(), '无效回答应保留在当前问题')
+  }
+  await cannotAdvance(copies)
+  await copies.fill('6')
+  await cannotAdvance(copies)
+  await copies.fill('3')
+  await next.click()
+  await form.getByRole('spinbutton', { name: 'Scale', exact: true }).fill('0.25')
+  await next.click()
+  await form.getByRole('radio', { name: 'false', exact: true }).click()
+  const csv = form.getByRole('checkbox', { name: 'CSV', exact: true })
+  await csv.click()
+  await cannotAdvance(csv)
+  await form.getByRole('checkbox', { name: 'JSON', exact: true }).click()
+  await next.click()
+  const email = form.getByRole('textbox', { name: 'Contact email', exact: true })
+  await email.fill('invalid')
+  const submit = form.getByRole('button', { name: 'Submit', exact: true })
+  if (await submit.isEnabled()) await submit.click()
+  assert.ok(await email.isVisible())
+  await email.fill('')
+  await submit.click()
+  await form.waitFor({ state: 'detached' })
+  assert.deepEqual(JSON.parse(await finish(session)), {
+    action: 'accept', content: { quantity: 3, ratio: 0.25, active: false, formats: ['CSV', 'JSON'] },
+  })
 })
 
 test('会话运行期间在输入框按 Escape 取消当前请求', async t => {
