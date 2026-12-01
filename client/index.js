@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     const style = `
       .agy-panel,.agy-card{font:inherit;color:inherit;min-width:0;overflow-wrap:anywhere}
       .agy-live{box-sizing:border-box;width:min(calc(100% - 32px),var(--dsh-chat-content-width));margin-inline:auto;max-height:min(42vh,360px);overflow:auto}
-      .agy-tool{display:flex;flex-direction:column;min-width:0}
+      .agy-tool{position:relative;display:flex;flex-direction:column;min-width:0}
       .agy-tool-title{font-weight:400}
       .agy-tool-separator{background:var(--dsw-alias-label-caption);border-radius:1px;flex:none;width:2px;height:2px;margin:0 8px}
       .agy-tool-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px)}

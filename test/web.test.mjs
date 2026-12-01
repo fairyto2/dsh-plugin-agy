@@ -222,6 +222,48 @@ for (const [responseKind, label] of [
   })
 }
 
+for (const [screen, choice] of [['宽屏', 'Allow once'], ['窄屏', 'Reject once']]) {
+  test(`${screen}长工具列表处理审批后，输入框仍贴近会话底部`, async t => {
+    const session = await selectAgy(await openWorkspace(t))
+    const { page, composer } = session
+    if (screen === '窄屏') await narrow(page)
+    else await page.setViewportSize({ width: 1070, height: 893 })
+    await send(session, 'approval-layout')
+    const approval = page.locator('.agy-approval-root')
+    await approval.getByText('Details', { exact: true }).click()
+    const action = approval.getByRole('button', { name: choice, exact: true })
+    const button = await action.boundingBox()
+    assert.ok(button && button.y >= 0 && button.y + button.height <= page.viewportSize().height,
+      '展开审批详情后，审批按钮应在窗口内')
+    await action.click()
+    await approval.waitFor({ state: 'detached' })
+    await composer.waitFor()
+    const live = page.locator('.agy-live')
+    await live.getByText('Wait for follow-up', { exact: true }).waitFor({ state: 'attached' })
+    const bounds = await live.evaluate(async list => {
+      const scroller = list.closest('[data-conversation-scroll]')
+      const seat = list.closest('[data-composer-seat]')
+      const card = seat.querySelector('[data-composer-card]')
+      scroller.scrollTop = scroller.scrollHeight
+      list.scrollTop = list.scrollHeight
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const bottom = scroller.getBoundingClientRect().bottom
+      return {
+        listScroll: list.scrollTop,
+        seatOverflow: seat.scrollHeight - seat.clientHeight,
+        seatGap: bottom - seat.getBoundingClientRect().bottom,
+        cardGap: bottom - card.getBoundingClientRect().bottom,
+      }
+    })
+    assert.ok(bounds.listScroll > 0, '长工具列表应能独立滚动')
+    assert.ok(bounds.seatOverflow <= 1, `工具记录溢出输入区 ${bounds.seatOverflow}px`)
+    assert.ok(Math.abs(bounds.seatGap) <= 1, `输入区底边偏移 ${bounds.seatGap}px`)
+    assert.ok(bounds.cardGap >= 0 && bounds.cardGap < 48, `输入框下方留白 ${bounds.cardGap}px`)
+    await composer.press('Escape')
+    await live.waitFor({ state: 'hidden' })
+  })
+}
+
 test('Read 和 Edit 分别展示读取内容与替换差异，文件链接可打开预览', async t => {
   const session = await selectAgy(await openWorkspace(t))
   const { page, workspace } = session

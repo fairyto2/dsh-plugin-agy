@@ -131,6 +131,24 @@ async function askForm(client) {
   return 'form: ' + (answer.action === 'accept' ? answer.content.choice : answer.action)
 }
 
+async function requestLayoutApproval(client) {
+  for (let index = 1; index <= 50; index++) {
+    const command = 'echo checkpoint-' + index
+    await notify(client, { sessionUpdate: 'tool_call', toolCallId: randomUUID(), kind: 'execute', title: command,
+      status: 'completed', rawInput: { CommandLine: command }, rawOutput: { output: 'checkpoint-' + index, exit_code: 0 } })
+  }
+  const files = Array.from({ length: 32 }, (_, index) => 'report-section-' + (index + 1) + '.txt')
+  const command = 'wc -l ' + files.join(' ')
+  const output = files.map((file, index) => (index + 1) + ' ' + file).join('\n')
+  const toolCall = { toolCallId: randomUUID(), kind: 'execute', title: 'Review report line counts',
+    rawInput: { CommandLine: command }, content: [{ type: 'content', content: { type: 'text', text: '```text\n' + output + '\n```' } }] }
+  await notify(client, { sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+  const { outcome } = await client.request('session/request_permission', { sessionId: session.id, options: permissions, toolCall })
+  const allowed = outcome.outcome === 'selected' && ['allow', 'allow-always'].includes(outcome.optionId)
+  await notify(client, { sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId,
+    status: allowed ? 'completed' : 'failed', rawOutput: allowed ? { output, exit_code: 0 } : 'Permission declined' })
+}
+
 async function runPrompt({ params, client }) {
   assert.equal(params.sessionId, session.id)
   const text = params.prompt.filter(part => part.type === 'text').map(part => part.text).join('')
@@ -138,9 +156,10 @@ async function runPrompt({ params, client }) {
   let reply
   if (image) {
     reply = 'image: ' + image.mimeType + ' ' + createHash('sha256').update(Buffer.from(image.data, 'base64')).digest('hex')
-  } else if (text === 'wait') {
+  } else if (text === 'wait' || text === 'approval-layout') {
     assert.equal(waiting, undefined)
     waiting = Promise.withResolvers()
+    if (text === 'approval-layout') await requestLayoutApproval(client)
     const toolCallId = randomUUID()
     await notify(client, { sessionUpdate: 'tool_call', toolCallId, kind: 'other',
       title: 'Wait for follow-up', status: 'in_progress' })
