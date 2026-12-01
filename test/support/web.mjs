@@ -5,22 +5,21 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
 // 只从独立 DSH 的启动日志读取登录链接，避免将凭据写入测试报告。
-export async function openWorkspace(t) {
+export async function openBrowser(t, { profileDirectory, keepProfile = false } = {}) {
   assert.ok(process.env.DSH_TEST_LAUNCH_LOG, '请指定独立 DSH 测试实例的启动日志')
   const log = await readFile(process.env.DSH_TEST_LAUNCH_LOG, 'utf8')
   const login = log.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w.-]+/)?.[0]
   assert.ok(login, '缺少本机 DSH 测试实例的启动链接')
   const root = resolve('.work/browser-tests')
   await mkdir(root, { recursive: true })
-  const workspace = await mkdtemp(resolve(root, 'workspace-'))
-  const profile = await mkdtemp(resolve(root, 'chrome-'))
+  const profile = profileDirectory ?? await mkdtemp(resolve(root, 'chrome-'))
   const browser = await chromium.launchPersistentContext(profile, {
     channel: 'chrome', executablePath: process.env.CHROME_BIN, downloadsPath: resolve(root, 'downloads'),
     viewport: { width: 1115, height: 620 }, locale: 'en-US',
   })
   t.after(async () => {
     await browser.close()
-    await rm(profile, { recursive: true, force: true })
+    if (!keepProfile) await rm(profile, { recursive: true, force: true })
   })
   const page = browser.pages()[0]
   page.setDefaultTimeout(30_000)
@@ -31,6 +30,12 @@ export async function openWorkspace(t) {
     throw new Error(`无法访问本机 DSH 测试实例（${reason}）`)
   }
   await page.getByRole('button', { name: 'New session', exact: true }).first().waitFor()
+  return page
+}
+
+export async function openWorkspace(t, options) {
+  const page = await openBrowser(t, options)
+  const workspace = await mkdtemp(resolve('.work/browser-tests/workspace-'))
   const created = await page.evaluate(async path => {
     const method = 'workspace/create'
     const response = await fetch('/api/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' },

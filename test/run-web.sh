@@ -4,7 +4,7 @@ umask 077
 cd "$(dirname "$0")/.."
 
 mkdir -p .work
-run_dir=$(mktemp -d "$PWD/.work/workflow-XXXXXX")
+run_dir=${DSH_TEST_RUN_DIR:-$(mktemp -d "$PWD/.work/workflow-XXXXXX")}
 export DSH_HOME="$run_dir/dsh-home"
 export DSH_TEST_LAUNCH_LOG="$run_dir/launch.log"
 export PATH="$PWD/test/support:$PATH"
@@ -13,7 +13,9 @@ if [[ "$(command -v agy)" != "$PWD/test/support/agy" ]]; then
   exit 1
 fi
 
-dsh plugin --profile web add "$PWD"
+if [[ ! -d "$DSH_HOME/profiles/web" ]]; then
+  dsh plugin --profile web add "${DSH_TEST_PLUGIN_DIR:-$PWD}"
+fi
 dsh web --no-open --port "${DSH_TEST_PORT:-38144}" > "$DSH_TEST_LAUNCH_LOG" 2>&1 &
 server_pid=$!
 stop_server() {
