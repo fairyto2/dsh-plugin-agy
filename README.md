@@ -7,8 +7,8 @@
 | 组件 | 要求或已验证版本 |
 | --- | --- |
 | Node.js | 22 或更高版本，使用 npm 安装依赖 |
-| DeepSeek Harness | 已验证 macOS Desktop `0.2.2-rc.5`、Web `0.2.1-rc.5` |
-| Antigravity CLI | 已验证 `1.5.15`，可执行文件名为 `agy`，需支持 `agy acp` |
+| DeepSeek Harness | macOS Desktop `0.2.2-rc.5`、`0.3.0-rc.3`；Web `0.2.1-rc.5`、`0.3.0-rc.3` |
+| Antigravity CLI | 已验证 `1.5.15`、`1.5.20`，可执行文件名为 `agy`，需支持 `agy acp` |
 
 ## 安装
 

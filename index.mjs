@@ -24,7 +24,11 @@ function route(ctx, path, method, handle) {
 }
 
 export async function apply(ctx, config = {}) {
-  const { appendPluginRecord } = await ctx.loader.import('@deepseek-ai/dsh-session')
+  const sessionModule = await ctx.loader.import('@deepseek-ai/dsh-session')
+  // DSH 0.3 将会话记录的写入接口迁移到了 session-store。
+  const { appendPluginRecord } = sessionModule.appendPluginRecord
+    ? sessionModule
+    : await ctx.loader.import('@deepseek-ai/dsh-session-store')
   const domain = await ctx.storageDomain.open(domainSpec)
   const execution = new AgyExecution(ctx, domain.table('conversations'), config.command ?? 'agy', appendPluginRecord)
   const closing = new Set()
@@ -38,7 +42,7 @@ export async function apply(ctx, config = {}) {
     }
   })
   ctx.llm.registerAdapter(['agy-cli'], execution)
-  ctx.sessionProjections.register(imageAdmissions)
+  await ctx.sessionProjections.register(imageAdmissions)
   // DSH 0.2.2 在第一步开始前固定模型。此时用户已发送消息，会话预设也已确定。
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'running' && agent.model && execution.isAgy(agent)) agent.model.select(agyRoute)
