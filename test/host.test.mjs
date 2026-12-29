@@ -122,7 +122,17 @@ test('旧活动只恢复一次，保留可确定的轮次和步骤，历史时�
   assert.deepEqual(historicalActivities(history, events.concat(recovered.map(data => ({ type: activityType, data })))), [])
 })
 
-test('长轮询在客户端中止、服务关闭或请求超时后释放监听器', { timeout: 30000 }, async () => {
+test('空闲长轮询在 DSH Desktop 更新检查的 10 秒期限内结束', { timeout: 10_000 }, async t => {
+  const signal = new RevisionSignal()
+  const before = signal.revision
+  const pending = signal.wait(before, t.signal)
+  assert.equal(signal.waiters.size, 1)
+  await pending
+  assert.equal(signal.revision, before)
+  assert.equal(signal.waiters.size, 0)
+})
+
+test('长轮询在客户端中止或服务关闭后释放监听器', async () => {
   const signal = new RevisionSignal()
   const connection = new AbortController()
   const interrupted = signal.wait(signal.revision, connection.signal)
@@ -132,12 +142,7 @@ test('长轮询在客户端中止、服务关闭或请求超时后释放监听�
   assert.equal(signal.waiters.size, 0)
 
   const connected = new AbortController().signal
-  const before = signal.revision
-  await signal.wait(before, connected)
-  assert.equal(signal.revision, before)
-  assert.equal(signal.waiters.size, 0)
-
-  const closing = signal.wait(before, connected)
+  const closing = signal.wait(signal.revision, connected)
   assert.equal(signal.waiters.size, 1)
   signal.close()
   await closing
