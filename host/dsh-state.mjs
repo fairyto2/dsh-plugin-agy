@@ -24,6 +24,9 @@ function emptyRecord() {
   return { sessionId: null, cwd: null, capabilities: {}, configOptions: [], modes: null, commands: [], forwarded: [], history: [], activityVersion: 1 }
 }
 
+// DSH Desktop 更新时最多等待 10 秒，给待办和会话长轮询留出返回响应的时间。
+const longPollTimeoutMs = 5_000
+
 export class RevisionSignal {
   revision = 0
   waiters = new Set()
@@ -48,7 +51,7 @@ export class RevisionSignal {
         signal.removeEventListener('abort', finish)
         resolve()
       }
-      const timer = setTimeout(finish, 20000)
+      const timer = setTimeout(finish, longPollTimeoutMs)
       this.waiters.add(finish)
       signal.addEventListener('abort', finish, { once: true })
     })
